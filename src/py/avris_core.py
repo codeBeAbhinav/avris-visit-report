@@ -56,7 +56,7 @@ SEGREGATED = ["Yes", "Partly", "No"]
 # CHUGG plants come in steps of 75 kg/day: 75, 150, 225 ... up to 525.
 SIZE_STEP, SIZE_MAX = 75, 525
 PLANT_SIZES = [f"CHUGG {n}" for n in range(SIZE_STEP, SIZE_MAX + 1, SIZE_STEP)]
-FOLLOWUP = ["Yes", "Maybe", "No"]
+FOLLOWUP = ["Yes", "No"]   # "Maybe" was removed in December 2026; old reports keep it
 LEAD_STATUS = ["New", "Contacted", "Quoted", "Won", "Lost"]
 PHOTO_TAGS = ["Plant spot", "Kitchen", "Waste", "Route", "Hour metre", "Other"]
 HOUR_TAG = "Hour metre"
@@ -72,7 +72,7 @@ EXISTING_OPTS = ["Municipal collection", "Private vendor", "Composting on site",
                  "Pig farm / animal feed", "Open dumping", "Burning"]
 WASTE_HOW_OPTS = ["Weighed on site", "Client-stated", "Counted bins", "Kitchen records"]
 ROUTE_OPTS = ["Level", "Ramp", "Steps", "Lift", "Narrow passage", "Trolley possible"]
-WHEN_OPTS = ["This week", "Within 2 weeks", "Within a month", "Next quarter"]
+WHEN_OPTS = ["This week", "Within 2 weeks", "Within a month"]
 INSTALL_LOCATIONS = ["Kitchen backyard", "Basement", "Terrace", "Service area", "Parking area"]
 YES_NO = ["Yes", "No"]
 
@@ -80,6 +80,7 @@ YES_NO = ["Yes", "No"]
 FORM_REF, FORM_REV = "AVRIS/INST/R03", "Rev No / Date: 00"
 # Where a customer goes if they did not approve a report; CRM is also on every report email.
 AVRIS_PHONE, CRM_EMAIL = "+91 96005 18372", "CRM@avristech.com"
+CC_EMAIL = "service@avristech.com"   # copied (Cc) on every report email; customers still contact CRM_EMAIL
 VISIT_REASONS = ["AMC visit", "Customer complaint", "Routine check", "Follow-up visit", "Commissioning"]
 GAS_FLAME = ["Good", "Fair", "Poor", "No gas"]
 GAS_MINUTES = ["0", "15", "30", "45"]   # no longer offered as taps: minutes are typed (0 to 59)
@@ -98,8 +99,11 @@ CHECKS = [
     ("chk_stove", "Is Gas stove working?", ["Working", "Not working", "Not in use"], ["Not working"]),
     ("chk_iot", "Is IoT device working?", WORK3, ["Not working"]),
 ]
-ACTIONS = ["All equipment checked and working", "Gas burner cleaned", "Plant cleaned", "Water jacket cleaned and refilled",
-           "Neutralisation done", "Part repaired", "Part replaced", "Training given to staff", "Advised to resume feeding"]
+ACTIONS = ["All equipment checked and working", "Gas burner cleaned", "Plant cleaned", "Probe cleaned", "Water jacket cleaned and refilled",
+           "Imbalance corrected", "Part repaired", "Part replaced", "Training given to staff", "Advised to resume feeding"]
+PART_REPAIRED, PART_REPLACED = "Part repaired", "Part replaced"
+PH_MAX = 14
+NO_GAS = "No gas"
 
 # Every step has a key; each report type uses its own list of steps.
 STEP_DEFS = {
@@ -166,6 +170,7 @@ EXAMPLES = {
 SIG_W, SIG_H = 233, 58
 # Photo frame on the printed report, in points (4:3).
 PHOTO_W, BOXH = 244, 183
+BOXH_TALL = 325                   # upright photos get an upright 3:4 frame
 PHOTO_FITS = ("fill", "whole")
 
 WASTE_HOW_LABEL = "How did you get this figure?"
@@ -883,7 +888,8 @@ def new_report(existing_count, report_type=PRE):
         "end_date": "", "complaint_date": "", "complaint_by": "", "complaint_mobile": "", "visit_reason": "", "problem": "",
         "bins_count": "", "bin_kg": "", "gas_flame": "", "gas_note": "", "gas_hrs": "", "gas_min": "",
         **{k: "" for k, _, _, _ in CHECKS}, **{k + "_note": "" for k, _, _, _ in CHECKS},
-        "root_cause": "", "action_pick": [], "action_text": "",
+        "root_cause": "", "action_pick": [], "action_text": "", "action_internal": "",
+        "parts_repaired": "", "parts_replaced": "", "ph_paper": "", "ph_iot": "",
         "photos": [], "plant_size": "", "rec_extra": "",
         "followup": "", "followup_when": "", "remarks": "",
         "prepared_by": "", "prepared_sig": [], "prepared_sig_img": "",
@@ -1064,6 +1070,7 @@ def missing(r):
     p = r["people"][0] if r["people"] else {}
     need(p.get("name", "").strip(), "Person met: name", "people")
     need(p.get("contact", "").strip(), "Person met: contact number", "people")
+    need(EMAIL_RE.match(str(p.get("email", "")).strip()), "Person met: email (the report is emailed to the customer)", "people")
     if post:
         need(r.get("visit_reason") or str(r.get("problem", "")).strip(), "Problem in plant / reason for visit", "complaint")
         ed = parse_date(r.get("end_date"))
@@ -1072,7 +1079,15 @@ def missing(r):
         need(r.get("gas_flame"), "Gas production (flame quality)", "wastegas")
         for k, lab, _, _ in CHECKS:
             need(r.get(k), lab, "checks")
+        need(str(r.get("ph_paper", "")).strip(), "pH value: paper (whole number 0 to 14)", "checks")
+        if r.get("chk_iot") not in ("Not fitted", "Not working"):
+            need(str(r.get("ph_iot", "")).strip(), "pH value: IoT device (0 to 14)", "checks")
         need(r.get("action_pick") or str(r.get("action_text", "")).strip(), "Action taken", "action")
+        picks = r.get("action_pick") or []
+        if PART_REPAIRED in picks:
+            need(str(r.get("parts_repaired", "")).strip(), "Which part was repaired", "action")
+        if PART_REPLACED in picks:
+            need(str(r.get("parts_replaced", "")).strip(), "Which part was replaced", "action")
         need(hour_photo(r) >= 0, "Hour metre photo", "hour")
         need(hour_ok(r.get("hour_reading")), "Hour metre reading: all 7 digits", "hour")
         pv = str(r.get("prev_reading", "")).strip()
@@ -1311,6 +1326,25 @@ def _waste_blocks(r, size, cap):
     ]
 
 
+def image_dims(path):
+    """(w, h) of a JPEG or PNG file, or None."""
+    try:
+        data = Path(path).read_bytes()
+    except (OSError, TypeError):
+        return None
+    if data[:8] == b"\x89PNG\r\n\x1a\n" and len(data) >= 24:
+        return struct.unpack(">II", data[16:24])
+    if data[:2] == b"\xff\xd8":
+        info = jpeg_info(data)
+        return (info[0], info[1]) if info else None
+    return None
+
+
+def is_tall(path):
+    d = image_dims(path)
+    return bool(d and d[1] > d[0] * 1.05)
+
+
 def _photo_items(r):
     return [(photo_label(i, ph), ph.get("path", ""), ph.get("fit") if ph.get("fit") in PHOTO_FITS else "fill")
             for i, ph in enumerate(r["photos"])]
@@ -1380,6 +1414,8 @@ def visit_dates(r):
 
 
 def gas_hours_line(r):
+    if r.get("gas_flame") == NO_GAS:
+        return "Not used (no gas)"
     hh, mm = str(r.get("gas_hrs", "")).strip(), str(r.get("gas_min", "")).strip()
     if not hh and not mm:
         return "—"
@@ -1405,9 +1441,28 @@ def _note(v, note):
     return ". ".join(x for x in (v, n) if x) or "—"
 
 
+def action_items(r):
+    """Actions as printed for the customer: the picks (with the parts named) and the customer-facing other actions."""
+    out = []
+    for t in r.get("action_pick") or []:
+        if t == PART_REPAIRED and str(r.get("parts_repaired", "")).strip():
+            t = f"{t}: {str(r['parts_repaired']).strip()}"
+        elif t == PART_REPLACED and str(r.get("parts_replaced", "")).strip():
+            t = f"{t}: {str(r['parts_replaced']).strip()}"
+        out.append(t)
+    return out + [x.strip() for x in str(r.get("action_text", "")).split("\n") if x.strip()]
+
+
 def action_line(r):
-    lines = [f"{i + 1}. {t}" for i, t in enumerate(list(r.get("action_pick") or []) + [x.strip() for x in str(r.get("action_text", "")).split("\n") if x.strip()])]
+    lines = [f"{i + 1}. {t}" for i, t in enumerate(action_items(r))]
     return "\n".join(lines) or "—"
+
+
+def ph_line(r):
+    a, b = str(r.get("ph_paper", "")).strip(), str(r.get("ph_iot", "")).strip()
+    if not a and not b:
+        return "—"
+    return f"Paper value: {a or '—'}     IoT device value: {b or '—'}"
 
 
 def complaint_by_line(r):
@@ -1416,11 +1471,13 @@ def complaint_by_line(r):
 
 
 def _post_pages(r, view):
-    """Row for row as the paper form AVRIS/INST/R03 (28 rows), then extra details, photographs and signatures."""
+    """Row for row as the paper form AVRIS/INST/R03 (29 rows, with pH as row 26), then extra details, photographs and signatures."""
     no, cust = r["report_no"], r["customer"]
     since, avg = hour_calc(r)
     hp = hour_photo(r)
-    reading = meter_value(r.get("hour_reading"), f"See Photo {hp + 1}" if hp >= 0 else "")
+    gen = hp >= 0 and "not permitted on site" in str(r["photos"][hp].get("caption", ""))
+    reading = meter_value(r.get("hour_reading"), (f"Photographs were not permitted on site. See Photo {hp + 1}, an image of the entered reading" if gen
+                                                  else f"See Photo {hp + 1}") if hp >= 0 else "")
     prev = "—"
     if str(r.get("prev_reading", "")).strip():
         tail = [f"On {fmt_date(r['prev_reading_date'])}" if str(r.get("prev_reading_date", "")).strip() else "",
@@ -1452,6 +1509,7 @@ def _post_pages(r, view):
     ]
     rows2 = [("row", lab, _note(r.get(k, ""), r.get(k + "_note", ""))) for k, lab, _, _ in CHECKS]
     rows2 += [
+        ("row", "pH value", ph_line(r)),
         ("row", "Root cause", dash(r.get("root_cause", ""))),
         ("row", "Action taken", action_line(r)),
         ("row", "Whether follow up visit required, when?", followup_line(r)),
@@ -1647,15 +1705,16 @@ def layout_report(r, view="team"):
                 for i in range(0, len(items), 2):
                     pair = items[i:i + 2]
                     caps = [wrap(c, PHOTO_W, 8.5) for c, _, _ in pair]   # captions wrap in full, never cut
-                    rowh = BOXH + 5 + max(len(c) for c in caps) * 10.5 + 12
+                    hts = [BOXH_TALL if is_tall(path) else BOXH for _, path, _ in pair]   # upright photos, upright frames
+                    rowh = max(hts) + 5 + max(len(c) for c in caps) * 10.5 + 12
                     ensure(rowh)
                     for j, (cap, path, fit) in enumerate(pair):
-                        x = MX + j * (PHOTO_W + 14)
-                        add(("rect", x, st["y"], PHOTO_W, BOXH, CARD, INK, 0.8))
-                        add(("photo", x, st["y"], PHOTO_W, BOXH, path, fit))
-                        add(("rect", x, st["y"], PHOTO_W, BOXH, None, INK, 0.8))   # keyline on top of a filled photo
+                        x, bh = MX + j * (PHOTO_W + 14), hts[j]
+                        add(("rect", x, st["y"], PHOTO_W, bh, CARD, INK, 0.8))
+                        add(("photo", x, st["y"], PHOTO_W, bh, path, fit))
+                        add(("rect", x, st["y"], PHOTO_W, bh, None, INK, 0.8))   # keyline on top of a filled photo
                         for q, t in enumerate(caps[j]):
-                            add(("text", x, st["y"] + BOXH + 5 + q * 10.5, t, 8.5, False, SLATE, "l"))
+                            add(("text", x, st["y"] + bh + 5 + q * 10.5, t, 8.5, False, SLATE, "l"))
                     st["y"] += rowh
             elif k == "sign":
                 yb = max(st["y"] + 24, 690)
@@ -2314,6 +2373,8 @@ def export_csv(r, path, view="team"):
                 if b[0] == "row":
                     w.writerow([b[1], b[2], str(b[3]).replace("\n", " | ")])
         w.writerow(["", "Report type", rtype(r)])
+        if is_post(r) and str(r.get("action_internal", "")).strip():   # AVRIS only: never printed in the report
+            w.writerow(["", "Internal note on action (AVRIS only)", str(r["action_internal"]).strip().replace("\n", " | ")])
         if not is_post(r):
             w.writerow(["", "Recommendation", " ".join(rec_paragraphs(r))])
         w.writerow(["", "Prepared by", r["prepared_by"]])

@@ -9,7 +9,7 @@
  *   3. Keeps a register in Google Sheets (one row per report, plus a Numbers log).
  *   4. Emails a report (PDF and Word attached) to the AVRIS team, and logs it in an Emails tab.
  *   5. Logs every post-installation hour metre reading in an "Hour metre readings" tab.
- *   6. Emails the customer that they approved the report (the report attached), with CRM always in Cc.
+ *   6. Emails the customer that they approved the report (the report attached), with service@avristech.com always in Cc.
  *   7. Master login (protocol 4): checks the admin password and lists the register for the app's admin screen.
  *
  * Set-up (about five minutes, once)
@@ -37,7 +37,7 @@ const PROTOCOL = 4;
 // The app never stores it; it is checked here on every master-login request.
 const ADMIN_PASSWORD = '';   // set the real password in the live script only; never commit it
 // Copied (Cc) on every report email, whatever the app sends.
-const CRM_EMAIL = 'crm@avristech.com';
+const CRM_EMAIL = 'service@avristech.com';   // the Cc address (named CRM_EMAIL for older copies)
 
 // Email to the AVRIS team. The app can only email these domains, plus the Google account that runs this script.
 // This stops the access key being used to send mail outside the company.
@@ -329,7 +329,7 @@ function opNotify_(req) {
   return { ok: true, sent_to: list, cc: cc, remaining: left - 1 };
 }
 
-/** Cc: CRM always, plus any valid addresses the app asked for that are not already in To. */
+/** Cc: service@avristech.com always, plus any valid addresses the app asked for that are not already in To. */
 function ccList_(want, to) {
   const out = [];
   [CRM_EMAIL].concat(Array.isArray(want) ? want : []).forEach(function (a) {

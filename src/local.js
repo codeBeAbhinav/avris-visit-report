@@ -331,7 +331,7 @@
   // ---------------------------------------------------------------- email to the AVRIS team
   // The Apps Script sends it from the register's Google account, with the PDF and Word report attached.
   const EMAIL_DOMAINS = [];   // empty: any address (the Google script decides; see ALLOW_ANY_RECIPIENT)
-  const CRM = 'crm@avristech.com';   // always copied on report emails
+  const CRM = 'service@avristech.com';   // always copied (Cc) on report emails
   const EMAIL_RE = /^[^\s@,;<>]+@[^\s@,;<>]+\.[a-z]{2,}$/i;
   const fail = (msg, status) => Object.assign(new Error(msg), { status });
   async function emailReport(id, body, who) {
@@ -406,7 +406,7 @@
     });
     const payload = { subject: pack.mail.subject, text: pack.mail.text, html: pack.mail.html,
       attachments: [pack.att], number: pack.number, customer: pack.customer, by: who };
-    // CRM is always copied (Cc), whatever is in the list. Scripts before protocol 4 have no Cc, so CRM goes in To there.
+    // service@ is always copied (Cc), whatever is in the list. Scripts before protocol 4 have no Cc, so it goes in To there.
     const to = want.filter((a) => a !== CRM);
     let proto = 1;
     try { proto = await cl.protocol(); } catch { proto = 1; }

@@ -143,3 +143,23 @@ The post-installation report now follows AVRIS/INST/R03 row for row (28 rows, sa
 - Bharath V's sign-in lasts until the tab is closed or he signs out; the next visit asks for the password again. Employees stay signed in on their device.
 - Profile: employees see their name, backup and **Sign out**. Bharath V goes straight to the master tools, with **Sign out** at the top.
 - Code: `showLogin`, `MASTER_NAME` and `signOut` in `src/app.js`.
+
+## Changes, 9 December 2026 (evening)
+
+**Sending**
+- WhatsApp and email are both required. After Generate, the only choice is **Send both**. The report screen shows "Still to send" until both have gone, and Home shows "NOT SENT" on the card.
+- The first person met must have an email (the report is emailed there), as well as the sign-off.
+- Cc is now **service@avristech.com** on every report email (the Google script adds it too). The "contact AVRIS" line in messages still gives CRM@avristech.com.
+- Email and WhatsApp carry the same message: no hour metre reading, no action taken, "Prepared by" (was "AVRIS engineer") before "Approved by". The email says the report is attached; WhatsApp says a copy was sent to the customer's email id and shows it.
+- Generate no longer waits for Google Drive: the number is issued, the send page opens at once, and the files upload in the background ("Saving to Google Drive in the background").
+
+**Post-installation**
+- Hour metre: the reading and previous reading come first, then the photo. The photo button offers the gallery as well as the camera (no forced camera on iPhone). If photos are not allowed on site, **Create an image of the reading** makes an image of the typed reading that says photographs were not permitted; the report row says so too. If the reading changes, the screen asks to update the image.
+- Gas: with **No gas**, the running time is hidden and cleared; the report says "Not used (no gas)".
+- Plant checks: **All working** is at the top. New row 26 **pH value**: paper value (whole number 0 to 14) and IoT device value (0 to 14, up to two decimals). The IoT value is optional when the IoT device is Not fitted or Not working. Rows after it move down one (29 rows).
+- Action taken: "Neutralisation done" is now **Imbalance corrected** (old reports convert); **Probe cleaned** added. Part repaired / Part replaced each ask which part (required) and print it. Other action is split: **for the customer** (printed) and **internal** (AVRIS only: CSV and report data, never printed or sent).
+- Follow-up: Yes or No (no Maybe); When: This week, Within 2 weeks, Within a month.
+
+**Photos and signatures**
+- Upright photos print in an upright 3:4 frame (244 × 325 pt); landscape photos keep the 4:3 frame.
+- Signatures: **Full screen** turns the whole phone into the signing area (Undo, Clear, Done; sign above the line). The ink is trimmed and fitted into the signature box. The small box draws smoother lines and has Undo.

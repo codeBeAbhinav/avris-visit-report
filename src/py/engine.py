@@ -85,6 +85,7 @@ def clean_field(key, v):
     if key in MULTI_FIELDS:
         if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
             raise BadInput(f"invalid value for {key}")
+        v = ["Imbalance corrected" if x == "Neutralisation done" else x for x in v]   # renamed December 2026
         return [o for o in MULTI_FIELDS[key] if o in v]
     if key == "people":
         return clean_people(v)
@@ -92,6 +93,18 @@ def clean_field(key, v):
         v = clean_str(v, 20)
         if v and v not in core.PLANT_SIZES:
             raise BadInput("Pick a CHUGG size: 75, 150, 225, 300, 375, 450 or 525.")
+        return v
+    if key == "ph_paper":   # pH test paper: a whole number, 0 to 14
+        v = re.sub(r"\D", "", str(v or ""))[:2]
+        if v and int(v) > core.PH_MAX:
+            raise BadInput("pH goes from 0 to 14.")
+        return str(int(v)) if v else ""
+    if key == "ph_iot":     # IoT device pH: a decimal, 0 to 14
+        v = str(v or "").strip().replace(",", ".")
+        if not v:
+            return ""
+        if not re.fullmatch(r"\d{1,2}(\.\d{0,2})?", v) or float(v) > core.PH_MAX:
+            raise BadInput("pH goes from 0 to 14, for example 7.25.")
         return v
     if key == "gas_hrs":   # hours typed in, 0 to 24
         v = re.sub(r"\D", "", str(v or ""))[:2]
@@ -223,12 +236,12 @@ def meta():
         "steps_post": core.steps_for({"report_type": core.POST}), "report_types": core.REPORT_TYPES,
         "designations": core.DESIGNATIONS, "existing_opts": core.EXISTING_OPTS, "waste_how_opts": core.WASTE_HOW_OPTS,
         "route_opts": core.ROUTE_OPTS, "when_opts": core.WHEN_OPTS, "install_locations": core.INSTALL_LOCATIONS,
-        "yes_no": core.YES_NO, "meal_times": core.MEAL_TIMES, "crm_email": core.CRM_EMAIL.lower(), "avris_phone": core.AVRIS_PHONE, "size_step": core.SIZE_STEP, "size_max": core.SIZE_MAX, "visit_reasons": core.VISIT_REASONS, "gas_flame": core.GAS_FLAME, "gas_minutes": core.GAS_MINUTES,
+        "yes_no": core.YES_NO, "meal_times": core.MEAL_TIMES, "crm_email": core.CRM_EMAIL.lower(), "cc_email": core.CC_EMAIL, "avris_phone": core.AVRIS_PHONE, "size_step": core.SIZE_STEP, "size_max": core.SIZE_MAX, "visit_reasons": core.VISIT_REASONS, "gas_flame": core.GAS_FLAME, "gas_minutes": core.GAS_MINUTES,
         "checks": core.CHECKS, "actions": core.ACTIONS, "hour_tag": core.HOUR_TAG, "prefixes": core.PREFIXES,
         "waste_how_label": core.WASTE_HOW_LABEL, "step_req_msg": core.STEP_REQ_MSG,
         "rec_p1": core.REC_P1, "rec_p2": core.REC_P2, "org": core.ORG_NAME, "peak_days": core.PEAK_DAYS,
         "examples": {k: [v, label, st] for k, (v, label, st) in core.EXAMPLES.items()},
-        "sig_box": [core.SIG_W, core.SIG_H], "photo_box": [core.PHOTO_W, core.BOXH]})
+        "sig_box": [core.SIG_W, core.SIG_H], "photo_box": [core.PHOTO_W, core.BOXH], "photo_box_tall": [core.PHOTO_W, core.BOXH_TALL], "no_gas": core.NO_GAS})
 
 
 def blank(n, prepared_by, report_type=core.PRE):
@@ -520,22 +533,20 @@ def notice_text(rc, email=False):
              f"Report: {kind}", f"Report no.: {rc['report_no']}", f"Site: {_val(rc['customer'], '-')}",
              f"Visit date: {core.visit_dates(rc) if post else core.fmt_date(rc['visit_date'])}",
              f"Report date: {core.fmt_date(rc.get('report_date') or rc['visit_date'])}"]
-    if post:
-        if core.hour_ok(rc.get("hour_reading")):
-            lines.append(f"Hour metre reading: {core.hour_text(rc['hour_reading'])}")
-        act = [x for x in list(rc.get("action_pick") or []) + [t.strip() for t in str(rc.get("action_text", "")).split("\n") if t.strip()]]
-        if act:
-            lines.append("Action taken: " + "; ".join(act))
-    else:
+    if not post:
         size = core.effective_size(rc)
         if size:
             lines.append(f"Recommended plant: {size}" + (f" (waste {rc['waste_kg']} kg a day)" if str(rc.get("waste_kg", "")).strip() else ""))
+    # No hour metre reading and no action taken in the message (December 2026). Prepared by comes before Approved by.
+    lines.append(f"Prepared by: {_val(rc['prepared_by'], 'AVRIS team')}")
     who = ", ".join(x for x in (str(rc.get("cust_name", "")).strip(), str(rc.get("cust_designation", "")).strip()) if x)
     if who:
         lines.append(f"Approved by: {who}")
-    lines.append(f"AVRIS engineer: {_val(rc['prepared_by'], 'AVRIS team')}")
     if email:
         lines += ["", "Your copy of the report is attached as a PDF."]
+    else:   # WhatsApp: the same message; the PDF goes by email
+        mail = str(rc.get("cust_email", "")).strip().lower()
+        lines += ["", f"A copy of the report is sent to your email id {mail}." if mail else "A copy of the report is sent to your email id."]
     lines += ["", "You do not need to do anything. This message only confirms your approval.", "",
               "If you did NOT approve this report, contact AVRIS at once:",
               f"Phone: {core.AVRIS_PHONE}", f"Email: {core.CRM_EMAIL}", "",

@@ -892,9 +892,9 @@
     const f = fieldEl('ALSO EMAIL THESE ADDRESSES', { ph: 'name@avristech.com, other@avristech.com', type: 'email', inputmode: 'email', get: () => v, set: (x) => { v = x; } });
     f.input.setAttribute('multiple', '');
     return h('div', { class: 'stack' },
-      h('p', { class: 'hint' }, `Added to Sent to on every report sent from this device, next to the customer. ${S.meta.crm_email} is always copied (Cc) and does not need to be here.`),
+      h('p', { class: 'hint' }, `Added to Sent to on every report sent from this device, next to the customer. ${S.meta.cc_email} is always copied (Cc) and does not need to be here.`),
       f.el, btn('Save addresses', '', () => {
-        const list = v.split(/[,;\s]+/).map((a) => a.trim().toLowerCase()).filter(Boolean).filter((a) => a !== S.meta.crm_email);
+        const list = v.split(/[,;\s]+/).map((a) => a.trim().toLowerCase()).filter(Boolean).filter((a) => a !== S.meta.cc_email);
         const bad = list.find((a) => !/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(a));
         if (bad) { toast(`"${bad}" is not an email address.`, 'err'); return; }
         LS.set('avris.recipients', list.join(', ')); toast('Saved', 'ok');
@@ -988,7 +988,8 @@
   function reportCard(r) {
     const sent = r.status === 'sent';
     const sub = r.deleted ? `Deleted · ${r.report_no}` : sent
-      ? [fmtDate(r.visit_date), r.waste_kg ? `${r.waste_kg} kg/day` : null, r.size || null, `by ${r.author}`, r.cloud && r.cloud.pending ? 'not on Drive yet' : null].filter(Boolean).join(' · ')
+      ? [fmtDate(r.visit_date), r.waste_kg ? `${r.waste_kg} kg/day` : null, r.size || null, `by ${r.author}`, r.cloud && r.cloud.pending ? 'not on Drive yet' : null,
+        !r.notice_wa || !r.notice_email ? 'NOT SENT: ' + [!r.notice_wa ? 'WhatsApp' : '', !r.notice_email ? 'email' : ''].filter(Boolean).join(' and ') : null].filter(Boolean).join(' · ')
       : `${fmtDate(r.visit_date)} · ${r.missing_count} to do · edited ${ago(r.updated)} by ${r.updated_by}`;
     const open = r.deleted ? null : () => { location.hash = sent ? '#/lead/' + r.id : `#/r/${r.id}/${resumeStep(r.id) + 1}`; };
     const chipText = r.deleted ? 'Deleted' : sent ? r.lead_status : 'Open';
@@ -1136,7 +1137,7 @@
         i ? dangerChip('Remove', () => { R.people.splice(i, 1); setField('people', R.people); renderStep(true); }) : null),
       PF(i, 'name', 'NAME *', 'Full name'),
       group('DESIGNATION', pickOne(S.meta.designations, () => R.people[i].designation, (v) => { R.people[i].designation = v; setField('people', R.people); }, { small: true, cap: 'words', ph: 'Type the designation', label: 'Designation' })),
-      PF(i, 'contact', 'CONTACT NUMBER *', '10-digit mobile', { inputmode: 'tel', type: 'tel' }), PF(i, 'email', 'EMAIL', 'name@company.com', { type: 'email', inputmode: 'email' }))));
+      PF(i, 'contact', 'CONTACT NUMBER *', '10-digit mobile', { inputmode: 'tel', type: 'tel' }), PF(i, 'email', i ? 'EMAIL' : 'EMAIL * (THE REPORT IS EMAILED HERE)', 'name@company.com', { type: 'email', inputmode: 'email' }))));
     out.push(btn('+ Add another person', '', () => { if (R.people.length >= 10) return; R.people.push({ name: '', designation: '', contact: '', email: '' }); setField('people', R.people); renderStep(true); }));
     fieldRegs.set('people', { el: document.createElement('i'), sync() { /* structural: re-rendered */ } });
     return out;
@@ -1261,8 +1262,15 @@
   const PHOTO_RULES = { maxBytes: 25 * 1024 * 1024, minLong: 640, minShort: 480, goodLong: 1200 };
   const PHOTO_TYPES = /^image\/(jpeg|png|webp|heic|heif)$/i;
   // Fill the frame unless that would cut off more than a quarter of the photo (portrait, panorama).
+  // Upright photos (taller than wide) get an upright 3:4 frame on the report; the rest a landscape 4:3 frame.
+  const isTall = (w, h) => h > w * 1.05;
+  const boxFor = (w, h) => (isTall(w, h) ? S.meta.photo_box_tall : S.meta.photo_box);
+  function sizeFrame(frame, img) {   // once the photo has loaded, give its frame the shape it prints in
+    const set = () => { if (img.naturalWidth) { const [bw, bh] = boxFor(img.naturalWidth, img.naturalHeight); frame.style.aspectRatio = `${bw} / ${bh}`; frame.classList.toggle('tall', isTall(img.naturalWidth, img.naturalHeight)); } };
+    if (img.complete) set(); img.addEventListener('load', set);
+  }
   function defaultFit(w, h) {
-    const [bw, bh] = S.meta.photo_box, r = w / h, R0 = bw / bh;
+    const [bw, bh] = boxFor(w, h), r = w / h, R0 = bw / bh;
     const kept = r > R0 ? R0 / r : r / R0;
     return kept >= 0.75 ? 'fill' : 'whole';
   }
@@ -1273,7 +1281,7 @@
     let bmp;
     try { bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }); } catch { return { err: `${name}: this image could not be opened. Use a JPEG or PNG photo.` }; }
     const long = Math.max(bmp.width, bmp.height), short = Math.min(bmp.width, bmp.height);
-    if (long < PHOTO_RULES.minLong || short < PHOTO_RULES.minShort) return { err: `${name}: only ${bmp.width} × ${bmp.height} pixels. Photos need at least 640 × 480 so they are legible in print.` };
+    if (long < PHOTO_RULES.minLong || short < PHOTO_RULES.minShort) return { err: `${name}: only ${bmp.width} × ${bmp.height} pixels. Photos need at least 640 × 480 (landscape) or 480 × 640 (upright) so they are legible in print.` };
     return { bmp, fit: defaultFit(bmp.width, bmp.height) };
   }
   async function shrink(file, bmp) {   // phone photos are large: resize before saving
@@ -1342,8 +1350,9 @@
     img.addEventListener('load', () => { const w = photoWarnings(img, p.file); warn.replaceChildren(...w.map((t) => h('div', null, t))); });
     blobUrl(photoPath(R.id, p.file)).then((u) => { img.src = u; }).catch(() => { img.replaceWith(h('span', { class: 'muted' }, 'Photo unavailable')); });
     const frame = h('button', { type: 'button', class: 'frame fit-' + (p.fit || 'fill'), style: `aspect-ratio:${bw} / ${bh}`, title: 'Exactly as it prints. Tap to enlarge.', onclick: () => lightbox(R.photos, idx) }, img);
+    sizeFrame(frame, img);
     const fits = h('div', { class: 'chips small fitchips', role: 'radiogroup', 'aria-label': 'How the photo sits in its frame' });
-    const paintFit = () => { frame.className = 'frame fit-' + (p.fit || 'fill'); [...fits.children].forEach((b) => { const on = b.dataset.fit === (p.fit || 'fill'); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }); };
+    const paintFit = () => { frame.classList.remove('fit-fill', 'fit-whole'); frame.classList.add('fit-' + (p.fit || 'fill')); [...fits.children].forEach((b) => { const on = b.dataset.fit === (p.fit || 'fill'); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }); };
     [['fill', 'Fill frame'], ['whole', 'Whole photo']].forEach(([k, t]) => fits.append(h('button', { type: 'button', class: 'chip', 'data-fit': k, onclick: () => { p.fit = k; paintFit(); queuePhotoMeta(p.file); } }, t)));
     paintFit();
     const MAXC = 200;
@@ -1379,7 +1388,7 @@
     const n = shown.length;
     return [grid,
       h('p', { class: 'hint' }, `${n} photo${n === 1 ? '' : 's'}. Each frame shows what prints. Fill frame cuts the edges. Whole photo keeps all of it.`),
-      h('p', { class: 'hint' }, 'Accepted: JPEG, PNG, WebP or iPhone photos, up to 25 MB, at least 640 × 480 pixels.'),
+      h('p', { class: 'hint' }, 'Landscape and upright photos both work: an upright photo prints in an upright frame. Accepted: JPEG, PNG, WebP or iPhone photos, up to 25 MB, at least 640 × 480 (or 480 × 640 upright).'),
       h('p', { id: 'photonote', class: 'hint' })];
   }
 
@@ -1410,7 +1419,7 @@
     const extra = h('div', { class: 'stack' });
     const build = () => {
       extra.replaceChildren();
-      if (['Yes', 'Maybe'].includes(R.followup)) extra.append(group('WHEN *', P1('followup_when', S.meta.when_opts, { otherLabel: 'Other time', ph: 'e.g. After Diwali' })),
+      if (R.followup === 'Yes') extra.append(group('WHEN *', chips(S.meta.when_opts, 'followup_when')),
         F('remarks', 'REMARKS (PRINTED IN THE REPORT)', { ph: 'Anything else the team should know', multi: true, spell: true }));
     };
     S.onDerived = build;
@@ -1631,6 +1640,55 @@
     return h('div', { class: 'field' }, h('span', { class: 'label' }, label), row, msg, clear,
       legacy ? h('p', { class: 'hint', style: 'margin:4px 0 0' }, `Saved earlier as ${R[key]}. Type it again in the boxes.`) : null);
   }
+  // When photographs are not allowed on site: an image of the reading as typed, saying plainly that it is
+  // not a photograph. It takes the place of the meter photo in the report.
+  const HOUR_GEN = 'as entered: photographs of the hour metre were not permitted on site';
+  async function makeHourImage() {
+    const W = 1600, H = 1200, c2 = document.createElement('canvas'); c2.width = W; c2.height = H;
+    const g = c2.getContext('2d'), F0 = 'Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
+    g.fillStyle = '#fff'; g.fillRect(0, 0, W, H);
+    g.strokeStyle = '#111827'; g.lineWidth = 10; g.strokeRect(5, 5, W - 10, H - 10);
+    // notice band
+    g.fillStyle = '#FFDE58'; g.fillRect(60, 60, W - 120, 210); g.strokeStyle = '#111827'; g.lineWidth = 6; g.strokeRect(60, 60, W - 120, 210);
+    g.fillStyle = '#111827'; g.textBaseline = 'top';
+    g.font = `700 50px ${F0}`; g.fillText('Photographs of the hour metre', 100, 92);
+    g.fillText('were not permitted on site.', 100, 152);
+    g.font = `400 32px ${F0}`; g.fillText('This image shows the reading as entered in the report.', 100, 216);
+    // the meter display: 5 hour digits : 2 digits, in boxes
+    g.font = `700 34px ${F0}`; g.fillStyle = '#374151'; g.fillText('HOUR METRE READING', 100, 340);
+    const t = String(R.hour_reading || '');
+    const bwd = 150, bht = 230, gap = 18, colon = 60, x0 = (W - (7 * bwd + 6 * gap + colon)) / 2, y0 = 400;
+    for (let i = 0, x = x0; i < 7; i++) {
+      if (i === HR_SPLIT) { g.fillStyle = '#111827'; g.beginPath(); g.arc(x + colon / 2 - gap / 2, y0 + 75, 12, 0, 7); g.arc(x + colon / 2 - gap / 2, y0 + 155, 12, 0, 7); g.fill(); x += colon; }
+      g.fillStyle = '#111827'; g.fillRect(x, y0, bwd, bht);
+      g.fillStyle = '#FFFFFF'; g.font = `700 170px ${F0}`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(t[i] || '', x + bwd / 2, y0 + bht / 2 + 8);
+      g.textAlign = 'left'; g.textBaseline = 'top';
+      x += bwd + gap;
+    }
+    g.fillStyle = '#111827'; g.font = `700 44px ${F0}`; g.textAlign = 'center';
+    g.fillText(`Reading: ${hourShow(t)}`, W / 2, y0 + bht + 36); g.textAlign = 'left';
+    // details
+    g.font = `400 32px ${F0}`; g.fillStyle = '#111827';
+    const lines = [
+      hourOk(R.prev_reading) ? `Previous reading: ${hourShow(R.prev_reading)}${R.prev_reading_date ? ' on ' + fmtDate(R.prev_reading_date) : ''}` : '',
+      `Site: ${R.customer || '—'}     Visit date: ${R.visit_date ? fmtDate(R.visit_date) : '—'}`,
+      `Entered by: ${R.prepared_by || ID.name || '—'}`,
+    ].filter(Boolean);
+    lines.forEach((l, i) => g.fillText(l, 100, 960 + i * 48));
+    const blob = await new Promise((r) => c2.toBlob(r, 'image/jpeg', 0.92));
+    return new File([blob], 'Hour metre reading (entered).jpg', { type: 'image/jpeg' });
+  }
+  async function useHourImage() {
+    if (!hourOk(R.hour_reading)) { toast('Type all 7 digits of the reading first.', 'err'); return; }
+    await flush();
+    await uploadPhotos([await makeHourImage()], S.meta.hour_tag);
+    const hp = (R.photos || []).find((x) => x.tag === S.meta.hour_tag);
+    if (hp) {
+      hp.caption = `Hour metre reading ${hourShow(R.hour_reading)}, ${HOUR_GEN}`;
+      try { await api('PUT', `/api/reports/${R.id}/photos/${hp.file}`, { caption: hp.caption, tag: hp.tag, fit: 'whole' }); hp.fit = 'whole'; } catch (e) { toast(e.message, 'err'); }
+      renderStep(true); toast('Image of the reading added', 'ok');
+    }
+  }
   function stepHour() {
     const calc = h('div', { class: 'calc' });
     const resetBox = h('div');
@@ -1666,34 +1724,50 @@
       }).catch(() => {});
     }
     const hp = (R.photos || []).find((x) => x.tag === S.meta.hour_tag);
-    const locked = !hp;
-    const input = h('input', { type: 'file', accept: 'image/*', capture: 'environment', class: 'hidden', onchange: () => { const f = input.files; if (f && f.length) uploadPhotos([f[0]], S.meta.hour_tag).then(() => { input.value = ''; }); } });
+    const generated = !!(hp && String(hp.caption || '').includes(HOUR_GEN));
+    // No "capture": iPhone and Android then offer the photo library (gallery) as well as the camera.
+    const input = h('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp,image/heic,image/heif', class: 'hidden', onchange: () => { const f = input.files; if (f && f.length) uploadPhotos([f[0]], S.meta.hour_tag).then(() => { input.value = ''; }); } });
     const [bw, bh] = S.meta.photo_box;
     let photoEl;
     if (hp) {
       const img = h('img', { alt: 'Hour metre photo' });
       blobUrl(photoPath(R.id, hp.file)).then((u) => { img.src = u; }).catch(() => {});
+      const hf = h('button', { type: 'button', class: 'frame fit-' + (hp.fit || 'fill'), style: `aspect-ratio:${bw} / ${bh}`, onclick: () => lightbox([hp], 0) }, img);
+      sizeFrame(hf, img);
       photoEl = h('div', { class: 'photo' },
-        h('button', { type: 'button', class: 'frame fit-' + (hp.fit || 'fill'), style: `aspect-ratio:${bw} / ${bh}`, onclick: () => lightbox([hp], 0) }, img),
-        h('div', { class: 'row', style: 'margin-top:8px;flex-wrap:wrap' }, h('label', { class: 'chip outline', style: 'cursor:pointer' }, 'Take again', input),
+        hf,
+        h('div', { class: 'row', style: 'margin-top:8px;flex-wrap:wrap' }, h('label', { class: 'chip outline', style: 'cursor:pointer' }, 'Change photo', input),
           dangerChip('Remove', async () => {
             try { await api('DELETE', `/api/reports/${R.id}/photos/${hp.file}`); const report = await loadReport(R.id); R.photos = report.photos; R.missing = report.missing; R.version = report.version; renderStep(true); }
             catch (e) { toast(e.message, 'err'); }
           })));
-    } else photoEl = h('label', { class: 'addphoto', style: `aspect-ratio:${bw} / ${bh}` }, h('b', null, '+'), 'Take photo of the meter', input);
+    } else photoEl = h('label', { class: 'addphoto', style: `aspect-ratio:${bw} / ${bh}` }, h('b', null, '+'), 'Add a photo of the meter', h('span', { class: 'hint', style: 'margin:0' }, 'Camera or gallery'), input);
+    // Photos not allowed on site: make an image of the typed reading instead (needs all 7 digits).
+    const noPhoto = h('div', { class: 'nophoto' });
+    const paintNoPhoto = () => {
+      const ready = hourOk(R.hour_reading);
+      const stale = generated && !String(hp.caption || '').includes(hourShow(R.hour_reading));
+      noPhoto.replaceChildren(
+        stale ? h('div', { class: 'notice warn', style: 'margin:0 0 8px' }, 'The reading has changed since the image was made. Update the image so they match.') : null,
+        generated && !stale ? h('p', { class: 'hint', style: 'margin:0 0 8px' }, 'This is an image of the entered reading, not a photograph. It says so on the image and in the report.') : null,
+        btn(generated ? 'Update the image of the reading' : 'Photos not allowed on site? Create an image of the reading', generated && !stale ? '' : 'primary', useHourImage, { disabled: !ready }),
+        ready ? null : h('p', { class: 'hint', style: 'margin:6px 0 0' }, 'Type all 7 digits of the reading above first.'));
+    };
+    paintNoPhoto();
     fieldRegs.set('photos', { el: document.createElement('i'), sync() { /* structural */ } });
     return [
-      h('div', { class: 'subhead' }, '1. PHOTO'),
+      h('div', { class: 'subhead' }, '1. READING'),
+      otpField('hour_reading', 'HOUR METRE READING *', { onChange: () => { refresh(); paintNoPhoto(); } }),
+      h('div', { class: 'subhead' }, '2. LAST READING'),
+      found,
+      otpField('prev_reading', 'PREVIOUS READING', { onChange: refresh }),
+      DF('prev_reading_date', 'DATE OF PREVIOUS READING', { clear: true, onChange: refresh }),
+      resetBox, calc,
+      h('div', { class: 'subhead' }, '3. PHOTO OF THE HOUR METRE'),
       group('PHOTO OF THE HOUR METRE *', photoEl),
       h('p', { class: 'hint', style: 'margin:0' }, 'Take it close, so all 7 digits are clear.'),
       h('p', { id: 'photonote', class: 'hint' }),
-      h('div', { class: 'subhead' }, '2. READING'),
-      otpField('hour_reading', 'HOUR METRE READING *', { disabled: locked, onChange: refresh }),
-      h('div', { class: 'subhead' }, '3. LAST READING'),
-      found,
-      otpField('prev_reading', 'PREVIOUS READING', { disabled: locked, onChange: refresh }),
-      DF('prev_reading_date', 'DATE OF PREVIOUS READING', { clear: true, onChange: refresh }),
-      resetBox, calc,
+      noPhoto,
     ];
   }
   // ---------------------------------------------------------------- post-installation, as on the paper form AVRIS/INST/R03
@@ -1725,6 +1799,19 @@
   const hoursField = () => numberField('gas_hrs', 'HOURS (0 TO 24)', 24, 'Hours go from 0 to 24.');
   const minutesField = () => numberField('gas_min', 'MINUTES (0 TO 59)', 59, 'Minutes go from 0 to 59. For 60 or more, add an hour.');
   function stepWasteGas() {
+    // Running time only makes sense when the plant makes gas. With No gas it is hidden and cleared.
+    const gasTime = h('div', { class: 'stack' });
+    function paintGas() {
+      const none = R.gas_flame === S.meta.no_gas;
+      if (none) {
+        ['gas_hrs', 'gas_min'].forEach((k) => { if (String(R[k] || '').trim()) setField(k, ''); });
+        gasTime.replaceChildren(h('div', { class: 'notice', style: 'margin:0' }, 'No gas: the running time is not asked for. The report says "Not used (no gas)".'));
+      } else if (!gasTime.querySelector('input')) {
+        gasTime.replaceChildren(h('div', { class: 'subhead' }, 'GAS USED PER DAY (RUNNING TIME)'), cols(hoursField(), minutesField()),
+          h('p', { class: 'hint', style: 'margin:0' }, 'Numbers only. For example 1 hour 30 minutes: type 1 and 30.'));
+      }
+    }
+    paintGas();
     const total = () => {   // bins × weight fills the total; it can still be typed over
       const n = num(R.bins_count), kg = num(R.bin_kg);
       if (n && kg) { const t = String(Math.round(n * kg * 10) / 10); if (t !== R.waste_kg) { setField('waste_kg', t); const r = fieldRegs.get('waste_kg'); if (r) r.sync(); } }
@@ -1735,15 +1822,17 @@
       F('waste_kg', 'C. TOTAL (KG PER DAY) *', { ph: 'e.g. 40', inputmode: 'decimal' }),
       h('p', { class: 'hint', style: 'margin:0' }, 'Bins × weight fills the total. You can change it.'),
       h('div', { class: 'subhead' }, 'GAS'),
-      group('GAS PRODUCTION (FLAME QUALITY) *', chips(S.meta.gas_flame, 'gas_flame')),
+      group('GAS PRODUCTION (FLAME QUALITY) *', chips(S.meta.gas_flame, 'gas_flame', { onChange: paintGas })),
       F('gas_note', 'NOTE ON GAS (OPTIONAL)', { ph: 'e.g. Blue flame, steady', spell: true }),
-      h('div', { class: 'subhead' }, 'GAS USED PER DAY (RUNNING TIME)'),
-      cols(hoursField(), minutesField()),
-      h('p', { class: 'hint', style: 'margin:0' }, 'Numbers only. For example 1 hour 30 minutes: type 1 and 30.'),
+      gasTime,
     ];
   }
   function stepChecks() {
-    const out = [h('p', { class: 'hint', style: 'margin:0' }, 'Rows 15 to 25 of the form. Not fitted: the plant does not have that part.')];
+    const out = [h('div', { class: 'allwork' }, btn('All working', 'primary', () => {
+      S.meta.checks.forEach(([key, , opts]) => { if (!R[key]) setField(key, key === 'chk_leak' ? 'No' : opts[0]); });
+      renderStep(true); toast('Every empty check is set to working. Change any that are not.', 'ok');
+    }), h('p', { class: 'hint', style: 'margin:0' }, 'Fills only the checks still empty. Then change any part that is not working.')),
+    h('p', { class: 'hint', style: 'margin:0' }, 'Rows 15 to 26 of the form. Not fitted: the plant does not have that part.')];
     S.meta.checks.forEach(([key, label, opts, bad], i) => {
       const note = h('div');
       const paint = () => {
@@ -1756,17 +1845,56 @@
       setTimeout(paint, 0);
       out.push(row);
     });
-    out.push(h('div', { class: 'row', style: 'flex-wrap:wrap' }, btn('All working (fill the empty ones)', '', () => {
-      S.meta.checks.forEach(([key, , opts]) => { if (!R[key]) setField(key, key === 'chk_leak' ? 'No' : opts[0]); });
-      renderStep(true);
-    }, { small: true })));
+    out.push(phRow(15 + S.meta.checks.length));
     return out;
   }
-  const stepAction = () => [
-    F('root_cause', 'ROOT CAUSE', { ph: 'e.g. Crusher blade jammed', multi: true, spell: true }),
-    group('ACTION TAKEN * (TAP ALL THAT APPLY)', chips(S.meta.actions, 'action_pick', { multi: true })),
-    F('action_text', 'OTHER ACTION (ONE PER LINE)', { ph: 'e.g. Advised daily feeding as per SOP', multi: true, spell: true }),
-  ];
+  // Row 26: pH from test paper (whole number) and from the IoT device (decimal), both 0 to 14.
+  function phRow(n) {
+    const paper = F('ph_paper', 'PAPER VALUE *', { ph: '0 to 14', inputmode: 'numeric', max: 2 });
+    const iot = F('ph_iot', 'IOT DEVICE VALUE' + (['Not fitted', 'Not working'].includes(R.chk_iot) ? '' : ' *'), { ph: 'e.g. 7.25', inputmode: 'decimal', max: 5 });
+    const msg = h('p', { class: 'hint warntxt', style: 'margin:4px 0 0' });
+    const pi = paper.querySelector('input'), ii = iot.querySelector('input');
+    pi.setAttribute('pattern', '[0-9]*');
+    pi.addEventListener('keydown', (e) => { if (e.key.length === 1 && !/\d/.test(e.key) && !e.ctrlKey && !e.metaKey) e.preventDefault(); });
+    pi.addEventListener('input', () => {
+      let d = pi.value.replace(/\D/g, '').slice(0, 2); msg.textContent = '';
+      if (d && +d > 14) { msg.textContent = 'Paper value: a whole number from 0 to 14.'; d = ''; }
+      pi.value = d;
+    }, true);
+    ii.addEventListener('keydown', (e) => { if (e.key.length === 1 && !/[\d.,]/.test(e.key) && !e.ctrlKey && !e.metaKey) e.preventDefault(); });
+    ii.addEventListener('input', () => {
+      let v = ii.value.replace(',', '.').replace(/[^\d.]/g, '');
+      const parts = v.split('.'); v = parts[0].slice(0, 2) + (parts.length > 1 ? '.' + parts.slice(1).join('').slice(0, 2) : '');
+      msg.textContent = '';
+      if (v && parseFloat(v) > 14) { msg.textContent = 'IoT device value: from 0 to 14, up to two decimals (e.g. 7.25).'; v = ''; }
+      ii.value = v;
+    }, true);
+    const row = group(`${n}. PH VALUE *`, h('div', { class: 'stack', style: 'gap:6px' }, cols(paper, iot), msg,
+      h('p', { class: 'hint', style: 'margin:0' }, 'Paper: whole number from the test strip. IoT device: the reading on the device, with decimals. Both 0 to 14.')));
+    row.classList.add('chkrow');
+    return row;
+  }
+  function stepAction() {
+    // Part repaired / Part replaced need the part named, printed with the action.
+    const parts = h('div', { class: 'stack' });
+    const paintParts = () => {
+      const picks = R.action_pick || [];
+      const want = [['Part repaired', 'parts_repaired', 'WHICH PART WAS REPAIRED? *', 'e.g. Crusher blade, feed pump seal'],
+        ['Part replaced', 'parts_replaced', 'WHICH PART WAS REPLACED? *', 'e.g. Float switch replaced with a new one']].filter(([a]) => picks.includes(a));
+      const have = [...parts.children].map((x) => x.dataset.k).join(',');
+      if (have === want.map(([, k]) => k).join(',')) return;
+      parts.replaceChildren(...want.map(([, k, lab, ph]) => { const el = F(k, lab, { ph, multi: true, spell: true }); el.dataset.k = k; return el; }));
+    };
+    paintParts();
+    return [
+      F('root_cause', 'ROOT CAUSE', { ph: 'e.g. Crusher blade jammed', multi: true, spell: true }),
+      group('ACTION TAKEN * (TAP ALL THAT APPLY)', chips(S.meta.actions, 'action_pick', { multi: true, onChange: paintParts })),
+      parts,
+      F('action_text', 'OTHER ACTION, FOR THE CUSTOMER (PRINTED IN THE REPORT, ONE PER LINE)', { ph: 'e.g. Advised daily feeding as per SOP', multi: true, spell: true }),
+      F('action_internal', 'OTHER ACTION, INTERNAL (AVRIS ONLY, NOT IN THE REPORT)', { ph: 'e.g. Spare blade to be ordered from the supplier', multi: true, spell: true }),
+      h('p', { class: 'hint', style: 'margin:0' }, 'The internal note stays with AVRIS: it is saved in the register files (CSV and report data) and never printed or sent to the customer.'),
+    ];
+  }
   const stepTraining = () => [
     group('STAFF TRAINED? *', YN('staff_trained')),
     stepper('trained_count', 'HOW MANY STAFF WERE TRAINED?', { max: 200 }),
@@ -1826,7 +1954,7 @@
       F('cust_designation', 'DESIGNATION * (TYPE IT IN)', { ph: 'e.g. Facility manager', cap: 'words' }),
       F('cust_mobile', 'MOBILE NUMBER (WHATSAPP) *', { ph: '+91 98765 43210', type: 'tel', inputmode: 'tel', onInput: paintMobile }), mobileHint,
       F('cust_email', 'EMAIL *', { ph: 'name@company.com', type: 'email', inputmode: 'email' }),
-      h('p', { class: 'hint', style: 'margin:-6px 0 0' }, `The report is emailed here, with ${S.meta.crm_email} always in Cc.`),
+      h('p', { class: 'hint', style: 'margin:-6px 0 0' }, `The report is emailed here, with ${S.meta.cc_email} always in Cc.`),
       group('CUSTOMER SIGNATURE *', csig)));
     const exports = h('div', { class: 'row' }, ['pdf', 'docx', 'csv', 'zip'].map((k) => btn({ pdf: 'PDF', docx: 'Word', csv: 'CSV', zip: 'All files' }[k], '', () => download(`/api/reports/${R.id}/export/${k}`, k.toUpperCase()), { small: true })));
     return [warn, h('div', { class: 'only-narrow' }, reportOverview({ dark: true })),
@@ -1847,6 +1975,80 @@
     const [bw, bh] = S.meta.sig_box;
     const c = h('canvas', { class: 'sigbox', width: bw * SIG_PX, height: bh * SIG_PX, style: `aspect-ratio:${bw} / ${bh}` });
     return c;
+  }
+  // Smooth ink: quadratic curves through the midpoints, so fast strokes do not look jagged.
+  function inkStroke(g, pts, width) {
+    if (!pts.length) return;
+    g.strokeStyle = INK; g.fillStyle = INK; g.lineWidth = width; g.lineCap = 'round'; g.lineJoin = 'round';
+    if (pts.length < 3) { g.beginPath(); g.arc(pts[0][0], pts[0][1], width / 2, 0, Math.PI * 2); g.fill(); if (pts.length < 2) return; }
+    g.beginPath(); g.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length - 1; i++) { const mx = (pts[i][0] + pts[i + 1][0]) / 2, my = (pts[i][1] + pts[i + 1][1]) / 2; g.quadraticCurveTo(pts[i][0], pts[i][1], mx, my); }
+    const l = pts[pts.length - 1]; g.lineTo(l[0], l[1]); g.stroke();
+  }
+  // Full screen: the whole phone becomes the signing area. On Done the ink is trimmed and fitted into the
+  // signature box (about 4 to 1), so it prints exactly like a signature drawn in the small box.
+  function sigFullscreen(who) {
+    return new Promise((resolve) => {
+      const [bw, bh] = S.meta.sig_box;
+      const W = bw * SIG_PX, H = bh * SIG_PX;
+      const dpr = Math.min(window.devicePixelRatio || 1, 3);
+      const cv = h('canvas', { class: 'sigfs-canvas', 'aria-label': 'Signing area. Sign with your finger or a stylus.' });
+      const g = cv.getContext('2d');
+      let strokes = [], cur = null;
+      const LW = 3.2;   // CSS pixels
+      const redraw = () => {
+        const r = cv.getBoundingClientRect();
+        cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr);
+        g.setTransform(dpr, 0, 0, dpr, 0, 0);
+        g.fillStyle = '#fff'; g.fillRect(0, 0, r.width, r.height);
+        strokes.forEach((s) => inkStroke(g, s, LW));
+        paintBtns();
+      };
+      const pt = (e) => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+      cv.addEventListener('pointerdown', (e) => { e.preventDefault(); cv.setPointerCapture(e.pointerId); cur = [pt(e)]; strokes.push(cur); inkStroke(g, cur, LW); paintBtns(); });
+      cv.addEventListener('pointermove', (e) => {
+        if (!cur) return;
+        const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
+        evs.forEach((ev) => cur.push(pt(ev)));
+        const tail = cur.slice(-4); inkStroke(g, tail, LW);
+      });
+      const end = () => { if (!cur) return; cur = null; redraw(); };
+      cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
+      const undoB = h('button', { type: 'button', class: 'btn', onclick: () => { strokes.pop(); redraw(); } }, 'Undo');
+      const clearB = h('button', { type: 'button', class: 'btn', onclick: () => { strokes = []; redraw(); } }, 'Clear');
+      const doneB = h('button', { type: 'button', class: 'btn primary', onclick: () => finish(true) }, 'Done');
+      function paintBtns() { const any = strokes.some((s) => s.length); undoB.disabled = !any; clearB.disabled = !any; doneB.disabled = !any; }
+      const wrap = h('div', { class: 'sigfs', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Sign full screen' },
+        h('div', { class: 'sigfs-top' }, h('div', null, h('b', null, 'Sign here'), h('span', null, ' · ' + (who || ''))),
+          h('button', { type: 'button', class: 'chip outline tiny', onclick: () => finish(false) }, 'Cancel')),
+        h('div', { class: 'sigfs-area' }, cv, h('div', { class: 'sigfs-line', 'aria-hidden': 'true' }, h('span', null, '✕')),
+          h('div', { class: 'sigfs-tip', 'aria-hidden': 'true' }, 'Sign above the line. Turn the phone sideways for more room.')),
+        h('div', { class: 'sigfs-bar' }, undoB, clearB, doneB));
+      const onResize = () => redraw();
+      const onKey = (e) => { if (e.key === 'Escape') finish(false); };
+      function finish(ok) {
+        window.removeEventListener('resize', onResize); document.removeEventListener('keydown', onKey);
+        document.documentElement.classList.remove('sigfs-open');
+        wrap.remove();
+        if (!ok) { resolve(null); return; }
+        // trim to the ink, then fit into the print-size box with a little margin
+        const pts = strokes.flat(); const pad = LW;
+        const x0 = Math.min(...pts.map((q) => q[0])) - pad, x1 = Math.max(...pts.map((q) => q[0])) + pad;
+        const y0 = Math.min(...pts.map((q) => q[1])) - pad, y1 = Math.max(...pts.map((q) => q[1])) + pad;
+        const sw = Math.max(1, x1 - x0), sh = Math.max(1, y1 - y0);
+        const out = document.createElement('canvas'); out.width = W; out.height = H;
+        const o = out.getContext('2d');
+        o.fillStyle = '#fff'; o.fillRect(0, 0, W, H);
+        const m = 0.06 * H, k = Math.min((W - 2 * m) / sw, (H - 2 * m) / sh);
+        o.drawImage(cv, x0 * dpr, y0 * dpr, sw * dpr, sh * dpr, (W - sw * k) / 2, (H - sh * k) / 2, sw * k, sh * k);
+        resolve(out.toDataURL('image/png'));
+      }
+      document.body.append(wrap);
+      document.documentElement.classList.add('sigfs-open');
+      window.addEventListener('resize', onResize); document.addEventListener('keydown', onKey);
+      requestAnimationFrame(redraw);
+      
+    });
   }
   const loadDataImg = (url) => new Promise((res) => { if (!url) { res(null); return; } const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = url; });
   async function processSignature(file) {
@@ -1907,8 +2109,9 @@
     const [bw, bh] = S.meta.sig_box;
     const W = bw * SIG_PX, H = bh * SIG_PX;
     const hasLegacy = () => (R[K] || []).length > 0 && !R[KI];
-    let mode = R[KI] && !(R[K] || []).length ? 'upload' : 'draw';
+    let mode = 'draw';   // always open ready to sign; a saved signature still shows in the box
     let pending = null;      // an uploaded image waiting for "Use this signature"
+    let drawnHere = false;   // strokes drawn in this box during this visit (can be undone)
     const box = sigCanvas();
     const g = box.getContext('2d');
     const nameEl = h('div', { class: 'sp-name' });
@@ -1921,7 +2124,8 @@
       g.setTransform(1, 0, 0, 1, 0, 0);
       g.fillStyle = '#fff'; g.fillRect(0, 0, W, H);
       const src = pending ? pending.png : R[KI];
-      if (src) { const im = await loadDataImg(src); if (im) g.drawImage(im, 0, 0, W, H); }
+      if (!pending && drawnHere && (R[K] || []).length) { R[K].forEach((st) => inkStroke(g, st, 1.4 * SIG_PX)); }   // drawn here: redraw the strokes (Undo works)
+      else if (src) { const im = await loadDataImg(src); if (im) g.drawImage(im, 0, 0, W, H); }
       else if (hasLegacy()) {   // signature from an earlier version: fitted into the box like the old report
         const pts = R[K].flat(); const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
         const x0 = Math.min(...xs), y0 = Math.min(...ys), sw = Math.max(1, Math.max(...xs) - x0), sh = Math.max(1, Math.max(...ys) - y0);
@@ -1949,11 +2153,15 @@
     box.addEventListener('pointerdown', (e) => {
       if (mode !== 'draw') return;
       if (hasLegacy() || (R[KI] && !(R[K] || []).length)) { R[K] = []; R[KI] = ''; g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); }
-      box.setPointerCapture(e.pointerId); cur = [pt(e)];
-      g.strokeStyle = INK; g.lineWidth = 1.3 * SIG_PX; g.lineCap = 'round'; g.lineJoin = 'round';
+      e.preventDefault(); box.setPointerCapture(e.pointerId); cur = [pt(e)]; drawnHere = true;
+      inkStroke(g, cur, 1.4 * SIG_PX);
     });
-    box.addEventListener('pointermove', (e) => { if (!cur) return; const p = pt(e), l = cur[cur.length - 1]; cur.push(p); g.beginPath(); g.moveTo(l[0], l[1]); g.lineTo(p[0], p[1]); g.stroke(); });
-    const end = () => { if (!cur) return; if (cur.length > 1) { R[K] = [...(R[K] || []), cur]; saveDrawn(); build(true); } cur = null; };
+    box.addEventListener('pointermove', (e) => {
+      if (!cur) return;
+      (e.getCoalescedEvents ? e.getCoalescedEvents() : [e]).forEach((ev) => cur.push(pt(ev)));
+      inkStroke(g, cur.slice(-4), 1.4 * SIG_PX);
+    });
+    const end = () => { if (!cur) return; R[K] = [...(R[K] || []), cur]; cur = null; paint().then(() => { saveDrawn(); build(true); }); };
     box.addEventListener('pointerup', end); box.addEventListener('pointercancel', end);
 
     const pick = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp,image/heic,image/heif', class: 'hidden', onchange: async () => {
@@ -1971,8 +2179,17 @@
       box.setAttribute('aria-label', mode === 'draw' ? 'Signature box. Sign here with your finger or mouse.' : 'Signature preview');
       const ctl = [], msgs = [];
       if (mode === 'draw') {
-        msgs.push(h('div', { class: 'sp-msg' }, hasLegacy() ? 'This signature was made in an earlier version of the tool. Sign again to replace it.' : 'Sign inside the white box with your finger, a stylus or the mouse. The box is the exact shape of the signature space on the report.'));
-        ctl.push(h('button', { type: 'button', class: 'chip outline', onclick: clearAll }, 'Clear'));
+        msgs.push(h('div', { class: 'sp-msg' }, hasLegacy() ? 'This signature was made in an earlier version of the tool. Sign again to replace it.'
+          : R[KI] || (R[K] || []).length ? 'Saved. This is exactly how the signature prints. To change it, tap Full screen or Clear and sign again.'
+          : 'Tap Full screen to sign on the whole phone screen, or sign inside the small box. The box is the exact shape of the signature space on the report.'));
+        ctl.push(h('button', { type: 'button', class: 'btn primary sp-fs', onclick: async () => {
+          const png = await sigFullscreen(nameOf().trim() || (pre === 'cust' ? 'Customer' : 'Prepared by'));
+          if (!png) return;
+          drawnHere = false; R[K] = []; R[KI] = png;
+          setField(K, []); setField(KI, png); build(); toast('Signature saved', 'ok');
+        } }, h('span', { 'aria-hidden': 'true', class: 'fsic' }, '⤢'), ' Full screen'));
+        if (drawnHere && (R[K] || []).length) ctl.push(h('button', { type: 'button', class: 'chip outline', onclick: () => { R[K] = R[K].slice(0, -1); paint().then(() => { if (R[K].length) saveDrawn(); else { R[KI] = ''; setField(K, []); setField(KI, ''); } build(true); }); } }, 'Undo'));
+        ctl.push(h('button', { type: 'button', class: 'chip outline', onclick: () => { drawnHere = false; clearAll(); } }, 'Clear'));
       } else if (pending) {
         pending.errs.forEach((t) => msgs.push(h('div', { class: 'sp-msg err' }, t)));
         pending.warns.forEach((t) => msgs.push(h('div', { class: 'sp-msg warn' }, t)));
@@ -2007,29 +2224,36 @@
       h('div', { class: 'sigprev' }, h('span', { class: 'sp-lab' }, pre === 'cust' ? 'APPROVED BY CUSTOMER' : 'PREPARED BY (AVRIS)'), box, h('div', { class: 'sp-line' }), nameEl),
       note, controls, rules);
   }
-  async function saveToDrive() {
-    S.screen = 'saving';
-    screen({ header: [tag(['Google Drive', true]), ...title('Saving to Google Drive', `${R.report_no}. Keep this page open. This takes a few seconds.`)],
-      body: loaderScene(['Report number issued', 'Building the PDF and Word files', 'Uploading to Google Drive', 'Adding the row to the register', 'Finishing up']) });
-    try { const r = await api('POST', `/api/reports/${R.id}/cloudsave`); R = r.report; return ''; }
-    catch (e) { return e.message || 'Could not save to Google Drive.'; }
+  // Generate issues the number (quick), then the PDF, Word file, photos and register row upload in the
+  // background, so the send page opens at once. The report can be sent while Drive is still saving.
+  if (!S.driveSaving) S.driveSaving = {};
+  function saveInBackground(id) {
+    if (S.driveSaving[id]) return S.driveSaving[id];
+    const p = api('POST', `/api/reports/${id}/cloudsave`)
+      .then(() => { toast('Saved to Google Drive', 'ok'); return ''; })
+      .catch((e) => { toast('Not saved to Google Drive yet. Use Retry on the report.', 'err'); return e.message || 'error'; })
+      .finally(async () => {
+        delete S.driveSaving[id];
+        if (S.screen === 'lead' && R && R.id === id) { try { R = await loadReport(id); } catch { /* keep */ } renderLead(true); }
+      });
+    S.driveSaving[id] = p;
+    return p;
   }
   async function sendReport() {
     try {
       await flush();
       if (S.meta.cloud && navigator.onLine === false) { toast('No internet connection. Generate needs one so the report gets its number and is saved to Google Drive. Your answers are safe.', 'err'); return; }
+      const sb = $('footer .btn.send'); if (sb) { sb.disabled = true; sb.textContent = 'Generating…'; }
       const { report } = await api('POST', `/api/reports/${R.id}/send`);
       R = report; S.justSent = true;
-      if (S.meta.cloud) {
-        const problem = await saveToDrive();
-        if (problem) toast('Generated and numbered, but not saved to Google Drive yet. Use Retry on the next screen.', 'err');
-        else toast('Report generated and saved to Google Drive', 'ok');
-      } else toast('Report generated', 'ok');
+      if (S.meta.cloud) saveInBackground(R.id);
+      toast('Report generated', 'ok');
       location.hash = '#/lead/' + R.id;
     } catch (e) {
       if (e.data && e.data.missing) { R.missing = e.data.missing; renderStep(true); }
       toast(e.message, 'err');
       if (e.data && e.data.preview) location.hash = `#/r/${R.id}/preview`;
+      else { const sb = $('footer .btn.send'); if (sb) sb.replaceWith(sendButton()); }
     }
   }
 
@@ -2045,6 +2269,8 @@
   function driveLine() {
     const c = R.cloud;
     if (!c) return null;
+    if (S.driveSaving && S.driveSaving[R.id]) return h('div', { class: 'notice' }, h('b', null, 'Saving to Google Drive in the background…'),
+      h('div', { style: 'margin-top:4px' }, 'You can send the report now. Keep the tool open until this says Saved.'));
     const link = (href, text) => (href ? h('a', { href, target: '_blank', rel: 'noopener', style: 'color:inherit;font-weight:700;margin-right:14px' }, text) : null);
     if (c.pending && !(R.status !== 'sent' && c.pending === 'full')) {
       return h('div', { class: 'notice warn' }, `Not saved to Google Drive yet${c.error ? ': ' + c.error : '.'} `,
@@ -2084,7 +2310,7 @@
       const usual = (LS.get('avris.recipients') || '').split(/[,;\s]+/).map((x) => x.trim().toLowerCase()).filter(EMAIL_OK);
       S.sendTo[R.id] = Array.isArray(saved) ? saved : usual;
     }
-    return S.sendTo[R.id].filter((a) => a !== custMail() && a !== S.meta.crm_email);
+    return S.sendTo[R.id].filter((a) => a !== custMail() && a !== S.meta.cc_email);
   }
   const sendTo = () => [...new Set([custMail(), ...extraTo()].filter(EMAIL_OK))];
   const keepTo = (list) => { S.sendTo[R.id] = list; LS.set('avris.toextra.' + R.id, JSON.stringify(list)); };
@@ -2106,7 +2332,7 @@
       wrap.replaceChildren(
         h('div', { class: 'totag-row' }, h('span', { class: 'tl', style: 'width:100%' }, 'TO'),
           EMAIL_OK(custMail()) ? fixed('Customer', custMail()) : h('span', { class: 'warntxt hint', style: 'margin:0' }, 'No customer email in the sign-off.'), ...tags),
-        h('div', { class: 'totag-row' }, h('span', { class: 'tl', style: 'width:100%' }, 'CC (ALWAYS)'), fixed('CRM', S.meta.crm_email)),
+        h('div', { class: 'totag-row' }, h('span', { class: 'tl', style: 'width:100%' }, 'CC (ALWAYS)'), fixed('Service', S.meta.cc_email)),
         h('div', { class: 'totag-add' }, input, btn('Add', '', add, { small: true })));
       if (onChange) onChange();
     };
@@ -2130,7 +2356,7 @@
     try {
       const { report } = await api('POST', `/api/reports/${R.id}/notify`, { to: list });
       R = report;
-      modal({ icon: 'check', tone: 'ok', title: 'Email sent', body: h('div', null, h('p', null, 'Sent to: ' + list.join(', ') + '.'), h('p', null, 'Cc: ' + S.meta.crm_email + '.'), h('p', { class: 'muted' }, 'The report is attached as a PDF.')) });
+      modal({ icon: 'check', tone: 'ok', title: 'Email sent', body: h('div', null, h('p', null, 'Sent to: ' + list.join(', ') + '.'), h('p', null, 'Cc: ' + S.meta.cc_email + '.'), h('p', { class: 'muted' }, 'The report is attached as a PDF.')) });
       return true;
     } catch (e) { toast(e.message, 'err'); return false; }
     finally { if (S.screen === 'lead') renderLead(true); }
@@ -2140,17 +2366,16 @@
     const v = await modal({
       title: 'Did the WhatsApp message go?', icon: 'q',
       body: h('p', null, `To ${R.cust_name || 'the customer'}, ${waShow()}.`),
-      actions: [{ label: alsoEmailing ? 'No' : 'No, send email instead', value: 'no' }, { label: 'Yes, it went', kind: 'primary', value: 'yes' }],
+      actions: [{ label: 'No, not yet', value: 'no' }, { label: 'Yes, it went', kind: 'primary', value: 'yes' }],
     });
     if (v === 'yes') {
       try { const { report } = await api('POST', `/api/reports/${R.id}/notice`, { via: 'whatsapp', to: '+' + R.wa_number }); R = report; toast('Saved: sent on WhatsApp', 'ok'); }
       catch (e) { toast(e.message, 'err'); }
-    } else if (v === 'no' && !alsoEmailing) await emailNow();
+    } else if (v === 'no') toast('WhatsApp is still required. Tap Send on WhatsApp to try again.', 'err');
     if (S.screen === 'lead') renderLead(true);
   }
   // Send both: the WhatsApp link opens from the tap itself (never blocked), the email goes at the same time.
   const sendBoth = () => { const mail = emailNow(); afterWhatsApp(true); return mail; };
-  const waOnly = () => afterWhatsApp(false);
   function sentLines() {
     const fmt = (n) => { const d = new Date(n.at); return `${d.getDate()} ${MON[d.getMonth()]} ${d.getFullYear()}`; };
     const wa = R.notice_wa, em = R.notice_email;
@@ -2158,22 +2383,31 @@
       h('div', { class: 'notice ' + (wa ? 'ok' : ''), style: 'margin:0' }, wa ? `WhatsApp sent to ${wa.to || waShow()}, ${fmt(wa)}.` : 'WhatsApp: not sent yet.'),
       h('div', { class: 'notice ' + (em ? 'ok' : ''), style: 'margin:0' }, em ? `Email sent to ${em.to}${em.cc ? ' (cc ' + em.cc + ')' : ''}, ${fmt(em)}.` : 'Email: not sent yet.'));
   }
+  // Both channels are required: every report goes to the customer on WhatsApp and by email (CRM in Cc).
+  const waDone = () => !!R.notice_wa, mailDone = () => !!R.notice_email;
+  const sendLeft = () => [waDone() ? null : 'WhatsApp', mailDone() ? null : 'email'].filter(Boolean);
   function sendBox() {
     if (R.status !== 'sent' || R.deleted) return null;
     const canMail = !!S.meta.email_enabled, canWa = !!R.wa_number;
     const msg = h('details', { class: 'msgpeek' }, h('summary', null, 'See the message'), h('div', { class: 'wa-msg' }, R.wa_text || ''));
     const waA = (label, kind, fn) => h('a', { class: 'btn ' + kind, href: waLink(), target: '_blank', rel: 'noopener', onclick: () => { fn(); } }, label);
-    const buttons = h('div', { class: 'row', style: 'flex-wrap:wrap' },
-      canWa && canMail ? waA('Send both', 'primary', sendBoth) : null,
-      canMail ? btn('Email only', canWa ? '' : 'primary', emailNow) : null,
-      canWa ? waA('WhatsApp only', canMail ? '' : 'primary', waOnly) : null);
-    return group('SEND REPORT', h('div', { class: 'stack' },
+    const left = sendLeft();
+    const problems = [!canWa ? 'There is no WhatsApp number in the customer sign-off. Reopen the report (master login) to add it.' : '',
+      !canMail ? 'Email needs the Google register connection, which this copy of the tool cannot reach.' : ''].filter(Boolean);
+    let buttons = null;
+    if (left.length === 2 && canWa && canMail) buttons = waA('Send both', 'primary', sendBoth);
+    else if (left.length) buttons = h('div', { class: 'row', style: 'flex-wrap:wrap' },
+      !waDone() && canWa ? waA('Send on WhatsApp', 'primary', () => afterWhatsApp(false)) : null,
+      !mailDone() && canMail ? btn('Send the email', 'primary', emailNow) : null);
+    return group('SEND REPORT (WHATSAPP AND EMAIL, BOTH REQUIRED)', h('div', { class: 'stack' },
+      left.length ? h('div', { class: 'notice warn', style: 'margin:0' }, h('b', null, 'Still to send: ' + left.join(' and ') + '.'), h('div', { style: 'margin-top:4px' }, 'Every report goes to the customer on WhatsApp and by email.')) : h('div', { class: 'notice ok', style: 'margin:0' }, h('b', null, 'Sent on WhatsApp and by email.')),
+      ...problems.map((t) => h('div', { class: 'notice warn', style: 'margin:0' }, t)),
       sentLines(),
       h('p', { class: 'hint', style: 'margin:0' }, canWa ? `WhatsApp to ${R.cust_name || 'customer'}, ${waShow()}.` : 'No WhatsApp number in the customer sign-off.'),
       h('span', { class: 'tl' }, 'EMAIL'),
-      canMail ? toField() : h('p', { class: 'hint' }, 'Connect Google Drive in Settings to send email.'),
+      canMail ? toField() : null,
       msg, buttons,
-      h('p', { class: 'hint', style: 'margin:0' }, 'The email carries the report as a PDF (the same document as the preview). To change the customer mobile or email, reopen the report. In WhatsApp, tap Send, then come back here.')));
+      h('p', { class: 'hint', style: 'margin:0' }, 'The email carries the report as a PDF (the same document as the preview). In WhatsApp, tap Send, then come back here and confirm.')));
   }
   function renderLead(keep) {
     const m = S.meta;
@@ -2194,7 +2428,7 @@
           ord(8, group('HISTORY', hist))),
         h('div', { class: 'lg-side' },
           ord(1, h('div', { class: 'stack' },
-            justSent ? h('div', { class: 'notice ok' }, 'Report generated. Send it to the customer below.') : null,
+            justSent ? h('div', { class: 'notice ok' }, 'Report generated. Send it to the customer below, on WhatsApp and by email.') : null,
             emailStatusLine(),
             driveLine(),
             R.deleted ? btn('Restore from trash', 'primary', async () => { try { await api('POST', `/api/reports/${R.id}/restore`); const k = await pullRemote(); applyRemote(k, ''); toast('Restored', 'ok'); location.replace('#/lead/' + R.id); } catch (e) { toast(e.message, 'err'); } }) : null)),
@@ -2216,17 +2450,15 @@
         const c = R.cloud;
         const v = await modal({
           icon: 'check', tone: 'ok', title: 'Report generated',
-          body: h('div', null, h('p', { class: 'big-no' }, R.report_no || ''), h('p', null, (R.customer || 'This visit') + ' is now in Completed. Send it to the customer now.'),
-            h('p', { class: 'muted' }, [R.wa_number ? `WhatsApp: ${R.cust_name || 'customer'}, ${waShow()}` : 'No WhatsApp number', m.email_enabled ? `Email: ${sendTo().join(', ') || 'nobody yet'}, cc ${m.crm_email}` : ''].filter(Boolean).join('. ') + '.'),
-            c && c.saved ? h('p', { class: 'muted' }, 'Saved to Google Drive and the register.') : c && c.pending ? h('p', { class: 'muted' }, 'Not on Google Drive yet. Use Retry on this screen.') : null),
-          actions: [{ label: 'Later', value: false },
-            ...(m.email_enabled && sendTo().length ? [{ label: R.wa_number ? 'Email only' : 'Send email', kind: R.wa_number ? '' : 'primary', value: 'email' }] : []),
-            ...(R.wa_number && m.email_enabled && sendTo().length ? [{ label: 'Send both', kind: 'primary', value: 'both', href: waLink() }]
-              : R.wa_number ? [{ label: 'Send on WhatsApp', kind: 'primary', value: 'wa', href: waLink() }] : [])],
+          body: h('div', null, h('p', { class: 'big-no' }, R.report_no || ''), h('p', null, (R.customer || 'This visit') + ' is now in Completed. Send it to the customer now, on WhatsApp and by email. Both are required.'),
+            h('p', { class: 'muted' }, [R.wa_number ? `WhatsApp: ${R.cust_name || 'customer'}, ${waShow()}` : 'No WhatsApp number', m.email_enabled ? `Email: ${sendTo().join(', ') || 'nobody yet'}, cc ${m.cc_email}` : ''].filter(Boolean).join('. ') + '.'),
+            S.driveSaving && S.driveSaving[R.id] ? h('p', { class: 'muted' }, 'Saving to Google Drive in the background. You can send now.')
+              : c && c.saved ? h('p', { class: 'muted' }, 'Saved to Google Drive and the register.') : c && c.pending ? h('p', { class: 'muted' }, 'Not on Google Drive yet. Use Retry on this screen.') : null),
+          actions: R.wa_number && m.email_enabled && sendTo().length ? [{ label: 'Send both', kind: 'primary', value: 'both', href: waLink() }]
+            : [{ label: 'OK', kind: 'primary', value: false }],
         });
         if (v === 'both') sendBoth();
-        else if (v === 'wa') waOnly();
-        else if (v === 'email') emailNow();
+        else toast('Sending is still required: WhatsApp and email. Use Send report on this screen.', 'err');
       }, REDUCED() ? 0 : 450);
     }
   }
