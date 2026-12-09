@@ -131,13 +131,13 @@
     for (let i = 0; i < txt.length; i++) { const c = txt.charCodeAt(i); h1 = Math.imul(h1 ^ c, 16777619) >>> 0; h2 = (h2 * 31 + c) >>> 0; }
     return h1.toString(16) + h2.toString(16) + ':' + txt.length;
   }
-  const PREVIEW_VIEWS = ['team', 'customer'];
+  const PREVIEW_VIEWS = ['team'];   // one preview: the full report
   function previewSeen(rec) {
     const pv = rec.preview || {};
     return pv.hash === dataHash(rec) ? (pv.views || []).filter((v) => PREVIEW_VIEWS.includes(v)) : [];
   }
   const previewOk = (rec) => PREVIEW_VIEWS.every((v) => previewSeen(rec).includes(v));
-  const PREVIEW_ITEM = 'Preview the report: open both views, AVRIS team and Customer';
+  const PREVIEW_ITEM = 'Preview the report';
 
   function logEvent(rec, who, action, detail = '', merge = false) {
     const last = rec.events[rec.events.length - 1];
@@ -167,6 +167,8 @@
       id: rec.id, status: rec.status, lead_status: rec.lead_status, version: rec.version, updated: rec.updated,
       updated_by: rec.updated_by, author: rec.author, customer: d.customer, report_no: d.report_no, visit_date: d.visit_date,
       report_type: isPost(rec) ? POST_TYPE : 'Pre-installation', notice: rec.notice || null,
+      notice_wa: rec.notice_wa || (rec.notice && rec.notice.via === 'whatsapp' ? rec.notice : null),
+      notice_email: rec.notice_email || (rec.notice && rec.notice.via === 'email' ? rec.notice : null),
       waste_kg: d.waste_kg, size: (rec.derived || {}).size || '', missing_count: (rec.derived || {}).missing_count || 0,
       email_status: rec.email_status || '', sent_at: rec.sent_at, deleted: !!rec.deleted_at, photo_count: rec.photos.length,
       cloud: rec.cloud && rec.cloud.number ? { number: rec.cloud.number, pending: rec.cloud.pending || '', error: rec.cloud.error || '', saved: !!rec.cloud.saved_at,
@@ -191,6 +193,7 @@
     return out;
   }
 
+  const isAdmin = () => !!(window.AvrisAuth && window.AvrisAuth.isAdmin());
   function needEditable(rec) {
     if (rec.deleted_at) return E('This report is in the trash. Restore it to edit.', 409);
     if (rec.status === 'sent') return E('This report is completed. Reopen it to make changes.', 409);
@@ -249,9 +252,10 @@
   async function buildBundle(id, withFiles) {
     const rec = await getRec(id);
     const dj = dataOf(rec), pj = photosOf(rec);
-    const n = rec.notice;
-    const item = JSON.stringify({ data: rec.data, photos: rec.photos, status: rec.status, lead_status: rec.lead_status,
-      notice: n ? `${n.via === 'whatsapp' ? 'WhatsApp' : 'Email'} ${n.to || ''} (${n.at.slice(0, 10)})` : '' });
+    const sm = summary(rec);
+    const told = [sm.notice_wa ? `WhatsApp ${sm.notice_wa.to || ''} (${sm.notice_wa.at.slice(0, 10)})` : '',
+      sm.notice_email ? `Email ${sm.notice_email.to || ''} (${sm.notice_email.at.slice(0, 10)})` : ''].filter(Boolean).join('; ');
+    const item = JSON.stringify({ data: rec.data, photos: rec.photos, status: rec.status, lead_status: rec.lead_status, notice: told });
     const row = await pyJson('cloud_row', [item]);
     const hour = await pyJson('hour_row', [item]);
     const out = { row, hour, customer: rec.data.customer || '', number: rec.cloud.number, deleted: !!rec.deleted_at, status: rec.status, seq: rec.cloud.seq || 0, files: [] };
@@ -327,6 +331,7 @@
   // ---------------------------------------------------------------- email to the AVRIS team
   // The Apps Script sends it from the register's Google account, with the PDF and Word report attached.
   const EMAIL_DOMAINS = [];   // empty: any address (the Google script decides; see ALLOW_ANY_RECIPIENT)
+  const CRM = 'crm@avristech.com';   // always copied on report emails
   const EMAIL_RE = /^[^\s@,;<>]+@[^\s@,;<>]+\.[a-z]{2,}$/i;
   const fail = (msg, status) => Object.assign(new Error(msg), { status });
   async function emailReport(id, body, who) {
@@ -357,7 +362,7 @@
     });
     let res;
     try {
-      res = await cl.call('email', { to, subject: pack.mail.subject, text: pack.mail.text, html: pack.mail.html,
+      res = await cl.call('email', { to, cc: [CRM], subject: pack.mail.subject, text: pack.mail.text, html: pack.mail.html,
         attachments: pack.attachments, number: pack.number, customer: pack.customer, by: who }, 120000);
     } catch (e) {
       const msg = /unknown request/i.test(e.message || '')
@@ -379,7 +384,12 @@
   }
 
   // ---------------------------------------------------------------- tell the customer by email (when WhatsApp did not go)
-  async function notifyCustomer(id, who) {
+  async function notifyCustomer(id, who, body) {
+    const want = [...new Set((Array.isArray((body || {}).to) ? body.to : []).map((a) => String(a || '').trim().toLowerCase()).filter(Boolean))];
+    if (!want.length) throw fail('Add at least one email address to Sent to.', 400);
+    if (want.length > 15) throw fail('Too many addresses. Keep it to 15.', 400);
+    const badAddr = want.find((a) => !EMAIL_RE.test(a));
+    if (badAddr) throw fail(`"${badAddr}" is not an email address.`, 400);
     const cl = window.AvrisCloud;
     if (!cl.enabled()) throw fail('Email is sent through Google Drive. Connect it in Settings first.', 400);
     if (navigator.onLine === false) throw fail('No internet connection. Try again when you are back online.', 503);
@@ -389,20 +399,25 @@
       if (rec.status !== 'sent') throw fail('Generate the report first.', 409);
       const dj = dataOf(rec), pj = photosOf(rec), pm = await photoMap(rec);
       const mail = await pyJson('notice_content', [dj, pj]);
-      if (!EMAIL_RE.test(mail.to)) throw fail('The customer email address is missing or wrong. Reopen the report to fix it.', 400);
       const base = await py('safe_name', [dj]);
-      const bytes = await py('export', [dj, pj, 'pdf', 'customer'], pm);
+      const bytes = await py('export', [dj, pj, 'pdf', 'team'], pm);   // the one report document
       const att = { name: `${base}.pdf`, mime: TYPES.pdf, b64: await toB64(new Blob([bytes], { type: TYPES.pdf })) };
       return { mail, att, number: rec.data.report_no, customer: rec.data.customer };
     });
     const payload = { subject: pack.mail.subject, text: pack.mail.text, html: pack.mail.html,
       attachments: [pack.att], number: pack.number, customer: pack.customer, by: who };
+    // CRM is always copied (Cc), whatever is in the list. Scripts before protocol 4 have no Cc, so CRM goes in To there.
+    const to = want.filter((a) => a !== CRM);
+    let proto = 1;
+    try { proto = await cl.protocol(); } catch { proto = 1; }
+    const send = proto >= 4 ? { to, cc: [CRM] } : { to: [...to, CRM] };
+    if (!send.to.length) throw fail('Add the customer email address.', 400);
     try {
-      try { await cl.call('notify', { ...payload, to: pack.mail.to }, 120000); }
+      try { await cl.call('notify', { ...payload, ...send }, 120000); }
       catch (e1) {
         // An older Google script has no customer email yet: send it through its team email instead (same Gmail, any address).
         if (!/unknown request/i.test(e1.message || '')) throw e1;
-        await cl.call('email', { ...payload, to: [pack.mail.to] }, 120000);
+        await cl.call('email', { ...payload, to: [...to, CRM] }, 120000);
       }
     } catch (e) {
       const msg = /outside AVRIS/i.test(e.message || '')
@@ -413,8 +428,8 @@
     }
     return enqueue(async () => {
       const r2 = await getRec(id);
-      r2.notice = { via: 'email', to: pack.mail.to, at: nowIso(), by: who };
-      logEvent(r2, who, 'customer notified by email', pack.mail.to);
+      r2.notice_email = { via: 'email', to: to.join(', '), cc: CRM, at: nowIso(), by: who };
+      logEvent(r2, who, 'report emailed', to.join(', ') + ' (cc ' + CRM + ')');
       markPending(r2, 'row');
       await touch(r2, who);
       setTimeout(syncPending, 50);
@@ -502,6 +517,7 @@
         return J({ ok: true, version: rec.version, stale: false, missing_count: d.missing_count, size: d.size, editors: [] });
       }
       if (method === 'DELETE') {
+        if (rec.status === 'sent' && !isAdmin()) return E('Only the master login can delete a completed report.', 403);
         if (!rec.deleted_at) { rec.deleted_at = nowIso(); logEvent(rec, who, 'moved to trash'); markPending(rec, 'row'); await touch(rec, who); setTimeout(syncPending, 50); }
         return J({ ok: true });
       }
@@ -519,6 +535,7 @@
       const act = m[2];
       if (act === 'restore' && method === 'POST') { rec.deleted_at = ''; logEvent(rec, who, 'restored from trash'); markPending(rec, 'row'); await touch(rec, who); setTimeout(syncPending, 50); return J({ ok: true }); }
       if (act === 'reopen' && method === 'POST') {
+        if (!isAdmin()) return E('Only the master login can reopen a completed report.', 403);
         if (rec.deleted_at) return E('Restore this report from the trash first.', 409);
         if (rec.status === 'sent') { rec.status = 'draft'; logEvent(rec, who, 'reopened for editing'); await touch(rec, who); }
         return J({ report: await reportOut(rec) });
@@ -548,14 +565,14 @@
         const via = String((body || {}).via || '');
         if (via !== 'whatsapp') return E('Unknown notice.');
         if (rec.status !== 'sent') return E('Generate the report first.', 409);
-        rec.notice = { via, to: String((body || {}).to || '').slice(0, 40), at: nowIso(), by: who };
-        logEvent(rec, who, 'customer notified on WhatsApp', rec.notice.to);
+        rec.notice_wa = { via, to: String((body || {}).to || '').slice(0, 40), at: nowIso(), by: who };
+        logEvent(rec, who, 'customer notified on WhatsApp', rec.notice_wa.to);
         markPending(rec, 'row'); await touch(rec, who); setTimeout(syncPending, 50);
         return J({ report: await reportOut(rec) });
       }
       if (act === 'send' && method === 'POST') {
         const bad = needEditable(rec); if (bad) return bad;
-        if (!previewOk(rec)) return E('Open the preview first. Look at both views, AVRIS team and Customer, then generate.', 409, { preview: true });
+        if (!previewOk(rec)) return E('Open the preview first and check every page, then generate.', 409, { preview: true });
         const tidied = await pyJson('tidy', [dataOf(rec)]);   // capital letters on names, places and sentences
         if (tidied.changed.length) { rec.data = tidied.data; logEvent(rec, who, 'capitalisation tidied', tidied.changed.join(', ')); }
         const d = await pyJson('derive', [dataOf(rec), photosOf(rec)]);
@@ -590,16 +607,15 @@
         if (rec.lead_status !== status) { rec.lead_status = status; logEvent(rec, who, 'lead status', status); await touch(rec, who); }
         return J({ ok: true, lead_status: status });
       }
-      if (act === 'layout' && method === 'GET') return new Response(await py('layout', [dataOf(rec), photosOf(rec), q.get('view') === 'customer' ? 'customer' : 'team']), { headers: { 'Content-Type': 'application/json' } });
+      if (act === 'layout' && method === 'GET') return new Response(await py('layout', [dataOf(rec), photosOf(rec), 'team']), { headers: { 'Content-Type': 'application/json' } });
     }
 
     if ((m = /^\/api\/reports\/([a-f0-9]+)\/export\/(pdf|docx|csv|zip)$/.exec(p)) && method === 'GET') {
       const rec = await getRec(m[1]);
       if (!rec) return E('That report was not found.', 404);
-      const view = q.get('view') === 'customer' ? 'customer' : 'team';
-      const bytes = m[2] === 'zip' ? await py('bundle', [dataOf(rec), photosOf(rec)], await photoMap(rec)) : await py('export', [dataOf(rec), photosOf(rec), m[2], view], await photoMap(rec));
+      const bytes = m[2] === 'zip' ? await py('bundle', [dataOf(rec), photosOf(rec)], await photoMap(rec)) : await py('export', [dataOf(rec), photosOf(rec), m[2], 'team'], await photoMap(rec));
       const name = await py('safe_name', [dataOf(rec)]);
-      return attachment(bytes, TYPES[m[2]], `${name}${view === 'customer' ? ' (customer copy)' : ''}.${m[2]}`);
+      return attachment(bytes, TYPES[m[2]], `${name}.${m[2]}`);
     }
 
     if ((m = /^\/api\/reports\/([a-f0-9]+)\/photos$/.exec(p)) && method === 'POST') {
@@ -719,7 +735,7 @@
       } catch (e) { return E(e && e.message ? e.message : 'Could not save to Google Drive.', 502); }
     }
     if ((cs = /^\/api\/reports\/([a-f0-9]+)\/notify$/.exec(path)) && String(method).toUpperCase() === 'POST') {
-      try { return J({ report: await reportOut(await notifyCustomer(cs[1], (who || 'Someone').trim() || 'Someone')) }); }
+      try { return J({ report: await reportOut(await notifyCustomer(cs[1], (who || 'Someone').trim() || 'Someone', body || {})) }); }
       catch (e) { return E(e && e.message ? e.message : 'Could not send the email.', (e && e.status) || 502); }
     }
     if ((cs = /^\/api\/reports\/([a-f0-9]+)\/email$/.exec(path)) && String(method).toUpperCase() === 'POST') {

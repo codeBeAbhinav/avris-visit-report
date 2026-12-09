@@ -43,16 +43,19 @@ EXPORT_DIR = DATA_DIR / "exports"
 PHOTO_DIR = DATA_DIR / "photos"
 
 SITE_TYPES = ["Hotel", "Restaurant", "Hospital", "Campus", "Mall / Office",
-              "Housing society", "Industry canteen", "Other"]
+              "Housing society", "Industry canteen"]          # plus Other, typed in full on screen
 OP_DAYS = ["5 days", "6 days", "7 days"]
 ISSUES = ["Smell", "Pests", "Cost", "Hygiene", "Space", "Landfill ban"]
 NONVEG = ["None", "Some (under 25%)", "Mixed (25–50%)", "Mostly (over 50%)"]
 INCLUDES = ["Cooked food", "Raw / peelings", "Plate leftovers", "Rice and grains", "Bakery and sweets", "Dairy",
             "Eggshells", "Bones / shells", "Tea / coffee grounds", "Expired / packaged", "Used cooking oil",
-            "Flowers / garden waste"]
+            "Flowers / garden waste", "Banana leaves"]
+MEAL_TIMES = ["Breakfast", "Lunch", "Snacks", "Dinner", "Midnight meal"]   # plus any meal typed in
 PEAK_DAYS = ["Weekdays", "Weekends", "Public holidays", "Festival season", "Events / banquets", "Term or exam time"]
 SEGREGATED = ["Yes", "Partly", "No"]
-PLANT_SIZES = ["CHUGG 75", "CHUGG 150"]
+# CHUGG plants come in steps of 75 kg/day: 75, 150, 225 ... up to 525.
+SIZE_STEP, SIZE_MAX = 75, 525
+PLANT_SIZES = [f"CHUGG {n}" for n in range(SIZE_STEP, SIZE_MAX + 1, SIZE_STEP)]
 FOLLOWUP = ["Yes", "Maybe", "No"]
 LEAD_STATUS = ["New", "Contacted", "Quoted", "Won", "Lost"]
 PHOTO_TAGS = ["Plant spot", "Kitchen", "Waste", "Route", "Hour metre", "Other"]
@@ -75,9 +78,11 @@ YES_NO = ["Yes", "No"]
 
 # Post-installation visit report, as on the paper form AVRIS/INST/R03 (rows 15 to 25 are the plant checks).
 FORM_REF, FORM_REV = "AVRIS/INST/R03", "Rev No / Date: 00"
+# Where a customer goes if they did not approve a report; CRM is also on every report email.
+AVRIS_PHONE, CRM_EMAIL = "+91 96005 18372", "CRM@avristech.com"
 VISIT_REASONS = ["AMC visit", "Customer complaint", "Routine check", "Follow-up visit", "Commissioning"]
 GAS_FLAME = ["Good", "Fair", "Poor", "No gas"]
-GAS_MINUTES = ["0", "15", "30", "45"]
+GAS_MINUTES = ["0", "15", "30", "45"]   # no longer offered as taps: minutes are typed (0 to 59)
 WORK3 = ["Working", "Not working", "Not fitted"]
 # key, label as on the form, options, the answers that need a note
 CHECKS = [
@@ -142,7 +147,7 @@ def steps_for(r):
 REC_P1 = ("We recommend to install {size} which can process up to {cap} kg of food waste per day. "
           "As the system is modular, additional digesters can be added in the future to "
           "accommodate any increase in food waste generation.")
-REC_P2 = ("By installing the CHUGG food waste treatment system, there is no need to store food waste, "
+REC_P2 = ("By installing the {size} food waste treatment system, there is no need to store food waste, "
           "ensuring better hygiene and on-site processing. It reduces landfill dependency, waste "
           "transportation, and carbon emissions, aligning with sustainability and ESG objectives.")
 
@@ -153,7 +158,6 @@ EXAMPLES = {
     "kitchen_staff": ("25", "Kitchen staff", "site"),
     "waste_kg": ("120", "Waste per day", "waste"), "peak_kg": ("160", "Peak-day waste", "waste"),
     "bulk_kg": ("40", "Waste from bulk generators", "waste"),
-    "meals": ("1600", "Meals served per day", "profile"),
     "plant_l": ("20", "Plant space length", "space"), "plant_w": ("12", "Plant space width", "space"),
     "dist": ("35", "Distance from site to kitchen", "space"),
 }
@@ -870,7 +874,7 @@ def new_report(existing_count, report_type=PRE):
         "issues": [], "issues_text": "", "existing_pick": [], "existing_system": "",
         "waste_kg": "", "waste_how_pick": "", "waste_how": "",
         "peak_days": [], "peak": "", "peak_kg": "", "bulk": "", "bulk_kg": "",
-        "meals": "", "nonveg": "", "includes": [], "segregated": "",
+        "meals": "", "meal_rows": [], "nonveg": "", "includes": [], "includes_other": "", "segregated": "",
         "plant_l": "", "plant_w": "", "dist": "", "route_pick": [], "route": "", "examples": [],
         # post-installation
         "plant_model": "", "serial_no": "", "install_date": "", "commission_date": "", "install_location": "",
@@ -901,14 +905,38 @@ def size_cap(size):
     return int(m.group()) if m else 0
 
 
+def recommended_size(kg):
+    """Next CHUGG size up for the waste per day: 250 kg needs CHUGG 300. Capped at the largest size."""
+    kg = num(kg)
+    if kg <= 0:
+        return ""
+    n = min(-(-int(round(kg * 100)) // (SIZE_STEP * 100)) * SIZE_STEP, SIZE_MAX)
+    return f"CHUGG {max(n, SIZE_STEP)}"
+
+
 def effective_size(r):
+    """The size picked, or (pre-installation) the size worked out from the waste per day."""
     if is_post(r):
         return r.get("plant_model", "")
-    if r["plant_size"]:
-        return r["plant_size"]
-    if not num(r["waste_kg"]):
-        return ""
-    return "CHUGG 75" if num(r["waste_kg"]) <= 75 else "CHUGG 150"
+    return r.get("plant_size", "") or recommended_size(r.get("waste_kg"))
+
+
+def meals_total(r):
+    """Sum of the packs per meal, or the single figure typed before meals were listed."""
+    rows = [m for m in r.get("meal_rows") or [] if str(m.get("count", "")).strip()]
+    return sum(int(num(m["count"])) for m in rows) if rows else int(num(r.get("meals")))
+
+
+def meals_line(r):
+    rows = [m for m in r.get("meal_rows") or [] if str(m.get("meal", "")).strip() or str(m.get("count", "")).strip()]
+    if not rows:
+        return dash(r.get("meals", ""))
+    parts = [f"{m.get('meal', '').strip() or 'Meal'}: {m.get('count', '').strip() or '—'}" for m in rows]
+    return ", ".join(parts) + f" (total {meals_total(r):,} packs)"
+
+
+def includes_line(r):
+    return pick_line(r.get("includes"), r.get("includes_other")) or "—"
 
 
 def fmt_date(s):
@@ -1058,9 +1086,10 @@ def missing(r):
         need(r["served"].strip(), "People served per day", "site")
         need(r["op_days"], "Operating days per week", "site")
         need(r.get("existing_pick") or r["existing_system"].strip(), "Existing waste disposal system", "situation")
-        need(r["meals"].strip(), "Meals served per day", "profile")
+        need(meals_total(r) > 0, "Meals: tap each meal served and type the number of packs", "profile")
+        need(effective_size(r) in PLANT_SIZES, "Plant size: pick a CHUGG size (75, 150, 225 ... 525)", "rec")
         need(r["nonveg"], "Non-veg share of waste", "profile")
-        need(r["includes"], "What the waste includes", "profile")
+        need(r["includes"] or str(r.get("includes_other", "")).strip(), "What the waste includes", "profile")
         need(r["segregated"], "Segregated at source", "profile")
         need(r["plant_l"].strip() and r["plant_w"].strip(), "Plant space length and width", "space")
         need(r["dist"].strip(), "Distance from site to kitchen", "space")
@@ -1152,12 +1181,27 @@ def issues_line(r):
 
 
 def rec_paragraphs(r):
-    size = effective_size(r) or "CHUGG 150"
-    ps = [REC_P1.format(size=size, cap=size_cap(size))]
+    size = effective_size(r) or "CHUGG ___"
+    ps = [REC_P1.format(size=size, cap=size_cap(size) or "___")]
     if r["rec_extra"].strip():
         ps.append(r["rec_extra"].strip())
-    ps.append(REC_P2)
+    ps.append(REC_P2.format(size=size))
+    big = custom_note(r)
+    if big:
+        ps.append(big)
     return ps
+
+
+def custom_note(r):
+    """Above the largest standard plant: a custom AVRIS solution, not a limit. Empty otherwise."""
+    if is_post(r):
+        return ""
+    kg = num(r.get("waste_kg"))
+    if not kg or kg <= SIZE_MAX:
+        return ""
+    return (f"At {r['waste_kg']} kg of waste a day, this site needs more than the largest standard plant "
+            f"(CHUGG {SIZE_MAX}). AVRIS designs custom solutions for larger sites. Please contact the AVRIS team "
+            f"on {AVRIS_PHONE} or {CRM_EMAIL} to plan a system built for this site.")
 
 
 def pick_line(picks, text, sep=", "):
@@ -1274,14 +1318,15 @@ def _photo_items(r):
 
 def build_pages(r, view="team"):
     """The logical report pages, shared by the preview, PDF, Word and CSV export.
-    view "customer" is the copy sent to the customer: internal remarks are left out."""
+    There is one document: the same pages go to the AVRIS team and the customer (view is ignored)."""
+    view = "team"
     if is_post(r):
         return _number(_post_pages(r, view))
     no, cust = r["report_no"], r["customer"]
     people = _people_lines(r)
     size = effective_size(r)
     cap = size_cap(size)
-    kg, meals = num(r["waste_kg"]), num(r["meals"])
+    kg, meals = num(r["waste_kg"]), meals_total(r)
     per_meal = f"{round(kg * 1000 / meals)} g per meal" if kg and meals else "—"
     space = f"{r['plant_l']} × {r['plant_w']} ft" if r["plant_l"] and r["plant_w"] else "—"
     remarks = dash(r["remarks"]) if followup_open(r) else "—"
@@ -1315,9 +1360,9 @@ def build_pages(r, view="team"):
               ("row", "Operating days per week", r["op_days"].split()[0] if r["op_days"] else "—"),
               ("sec", "Waste numbers"), *waste_rows[1:],
               ("sec", "Waste profile"),
-              ("row", "Meals served per day", dash(r["meals"])),
+              ("row", "Meals served per day (packs)", meals_line(r)),
               ("row", "Non-veg share of waste", dash(r["nonveg"])),
-              ("row", "Waste includes", ", ".join(r["includes"]) or "—"),
+              ("row", "Waste includes", includes_line(r)),
               ("row", "Segregated at source", dash(r["segregated"])),
               ("sec", "Calculated"),
               ("row", "Waste per meal", per_meal), *calc_rows,
@@ -1418,7 +1463,7 @@ def _post_pages(r, view):
     if r.get("plant_model") or str(r.get("serial_no", "")).strip():
         extra.append(("row", "CHUGG plant model / serial number", " / ".join(x for x in (r.get("plant_model", ""), str(r.get("serial_no", "")).strip()) if x)))
     if view != "customer" and str(r.get("remarks", "")).strip():
-        extra.append(("row", "Remarks (AVRIS team)", r["remarks"].strip()))
+        extra.append(("row", "Remarks", r["remarks"].strip()))
     head = [f"{FORM_REF}     {FORM_REV}", f"S.No: {no}", f"Name: {r['prepared_by'] or '—'}     Date of Visit: {visit_dates(r)}"]
     p1 = {"title": "Post Installation Visit Report – CHUGG", "sub": head, "blocks": rows}
     p2 = {"title": "Post Installation Visit Report – CHUGG (continued)", "sub": [f"Customer: {cust}     S.No: {no}"], "blocks": rows2 + extra}

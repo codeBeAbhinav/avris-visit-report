@@ -9,7 +9,8 @@
  *   3. Keeps a register in Google Sheets (one row per report, plus a Numbers log).
  *   4. Emails a report (PDF and Word attached) to the AVRIS team, and logs it in an Emails tab.
  *   5. Logs every post-installation hour metre reading in an "Hour metre readings" tab.
- *   6. Emails the customer that they approved the report (their copy attached), when WhatsApp did not go.
+ *   6. Emails the customer that they approved the report (the report attached), with CRM always in Cc.
+ *   7. Master login (protocol 4): checks the admin password and lists the register for the app's admin screen.
  *
  * Set-up (about five minutes, once)
  *   1. Go to script.google.com, choose New project, delete the sample code and paste this whole file.
@@ -31,7 +32,12 @@ const SHEET_NAME = 'AVRIS Visit Report Register';
 const TZ = 'Asia/Kolkata';
 const PREFIX = 'Avris/CHUGG/S.A/';      // pre-installation
 const PREFIX_PI = 'Avris/CHUGG/P.I/';   // post-installation
-const PROTOCOL = 3;
+const PROTOCOL = 4;
+// Master login in the app. Change it here, then Deploy, Manage deployments, edit, New version, Deploy.
+// The app never stores it; it is checked here on every master-login request.
+const ADMIN_PASSWORD = '';   // set the real password in the live script only; never commit it
+// Copied (Cc) on every report email, whatever the app sends.
+const CRM_EMAIL = 'crm@avristech.com';
 
 // Email to the AVRIS team. The app can only email these domains, plus the Google account that runs this script.
 // This stops the access key being used to send mail outside the company.
@@ -84,6 +90,8 @@ function doPost(e) {
       case 'row': return json_(opRow_(req));
       case 'email': return json_(opEmail_(req));
       case 'notify': return json_(opNotify_(req));
+      case 'admin': return json_(opAdmin_(req));
+      case 'admin_list': return json_(opAdminList_(req));
       default: throw new Error('Unknown request.');
     }
   } catch (err) {
@@ -243,8 +251,9 @@ function opEmail_(req) {
   if (total > 20 * 1024 * 1024) throw new Error('The attachments are larger than 20 MB, which Gmail cannot send. Use the Drive folder link instead.');
   const left = MailApp.getRemainingDailyQuota();
   if (left < to.length) throw new Error('The daily email limit of this Google account has been reached. Try again tomorrow.');
+  const cc = ccList_(req.cc, to);
   MailApp.sendEmail({
-    to: to.join(','), subject: subject, body: String(req.text || ''), htmlBody: String(req.html || ''),
+    to: to.join(','), cc: cc.join(','), subject: subject, body: String(req.text || ''), htmlBody: String(req.html || ''),
     attachments: blobs, name: EMAIL_FROM_NAME, replyTo: clean_(req.reply_to, 120).indexOf('@') > 0 ? String(req.reply_to).trim() : undefined,
   });
   try {
@@ -256,7 +265,7 @@ function opEmail_(req) {
         blobs.map(function (b) { return b.getName(); }).join(', '), clean_(req.by, 60)]);
     });
   } catch (e) { /* the email went; a log failure must not report it as failed */ }
-  return { ok: true, sent_to: to, remaining: left - to.length };
+  return { ok: true, sent_to: to, cc: cc, remaining: left - to.length };
 }
 
 /** Adds or updates the report's row in the Hour metre readings tab (post-installation reports). */
@@ -288,10 +297,14 @@ function hourRow_(s, req, folderUrl, fid) {
   sh.getRange(at >= 0 ? at + 1 : sh.getLastRow() + 1, 1, 1, out.length).setValues([out]);
 }
 
-/** Emails the customer that they approved the report, with their copy attached. Any address is allowed. */
+/** Emails the approval notice (customer copy attached) to everyone in Sent to: the customer, CRM and any others. */
 function opNotify_(req) {
-  const to = String(req.to || '').trim().toLowerCase();
-  if (!/^[^\s@,;<>]+@[^\s@,;<>]+\.[a-z]{2,}$/.test(to)) throw new Error('"' + to + '" is not an email address.');
+  const list = (Array.isArray(req.to) ? req.to : String(req.to || '').split(/[,;\s]+/))
+    .map(function (a) { return String(a || '').trim().toLowerCase(); }).filter(function (a) { return a; });
+  if (!list.length) throw new Error('No email address to send to.');
+  if (list.length > 15) throw new Error('Too many addresses.');
+  list.forEach(function (a) { if (!/^[^\s@,;<>]+@[^\s@,;<>]+\.[a-z]{2,}$/.test(a)) throw new Error('"' + a + '" is not an email address.'); });
+  const to = list.join(',');
   const subject = clean_(req.subject, 200) || 'AVRIS visit report approved';
   let total = 0;
   const blobs = (req.attachments || []).map(function (f) {
@@ -302,17 +315,56 @@ function opNotify_(req) {
   if (total > 20 * 1024 * 1024) throw new Error('The report is larger than 20 MB, which Gmail cannot send.');
   const left = MailApp.getRemainingDailyQuota();
   if (left < 1) throw new Error('The daily email limit of this Google account has been reached. Try again tomorrow.');
-  MailApp.sendEmail({ to: to, subject: subject, body: String(req.text || ''), htmlBody: String(req.html || ''), attachments: blobs, name: EMAIL_FROM_NAME });
+  const cc = ccList_(req.cc, list);
+  MailApp.sendEmail({ to: to, cc: cc.join(','), subject: subject, body: String(req.text || ''), htmlBody: String(req.html || ''), attachments: blobs, name: EMAIL_FROM_NAME });
   try {
     withLock_(function () {
       const s = ensure_();
       let log = s.ss.getSheetByName('Emails');
       if (!log) { log = s.ss.insertSheet('Emails'); header_(log, EMAIL_LOG_COLS, []); }
-      log.appendRow([stamp_(new Date()), String(req.number || ''), clean_(req.customer, 80), to, 'Customer approval: ' + subject,
+      log.appendRow([stamp_(new Date()), String(req.number || ''), clean_(req.customer, 80), to + (cc.length ? ' (cc ' + cc.join(', ') + ')' : ''), 'Customer approval: ' + subject,
         blobs.map(function (b) { return b.getName(); }).join(', '), clean_(req.by, 60)]);
     });
   } catch (e) { /* the email went; a log failure must not report it as failed */ }
-  return { ok: true, sent_to: [to], remaining: left - 1 };
+  return { ok: true, sent_to: list, cc: cc, remaining: left - 1 };
+}
+
+/** Cc: CRM always, plus any valid addresses the app asked for that are not already in To. */
+function ccList_(want, to) {
+  const out = [];
+  [CRM_EMAIL].concat(Array.isArray(want) ? want : []).forEach(function (a) {
+    a = String(a || '').trim().toLowerCase();
+    if (a && /^[^\s@,;<>]+@[^\s@,;<>]+\.[a-z]{2,}$/.test(a) && to.indexOf(a) < 0 && out.indexOf(a) < 0) out.push(a);
+  });
+  return out.slice(0, 10);
+}
+
+// ------------------------------------------------------------------ master login
+function adminOk_(req) {
+  if (!ADMIN_PASSWORD || String(ADMIN_PASSWORD).length < 8) throw new Error('The master password has not been set in the script.');
+  if (!same_(String(req.password || ''), String(ADMIN_PASSWORD))) {
+    Utilities.sleep(1200);   // slows down guessing
+    throw new Error('Wrong master password.');
+  }
+}
+function opAdmin_(req) {
+  adminOk_(req);
+  const s = ensure_();
+  return { ok: true, sheet_url: s.ss.getUrl(), folder_url: s.root.getUrl(), hour_sheet_url: s.ss.getUrl() + '#gid=' + hourSheet_(s).getSheetId() };
+}
+/** Every row of the register (Reports tab), newest first, for the app's admin screen. */
+function opAdminList_(req) {
+  adminOk_(req);
+  const s = ensure_();
+  const vals = s.rep.getDataRange().getDisplayValues();
+  const head = vals[0] || [];
+  const rows = vals.slice(1).filter(function (r) { return String(r[0] || '').trim(); }).map(function (r) {
+    const o = {};
+    head.forEach(function (k, i) { o[k] = r[i]; });
+    return o;
+  });
+  rows.reverse();
+  return { ok: true, columns: head, rows: rows.slice(0, 2000), sheet_url: s.ss.getUrl() };
 }
 
 // ------------------------------------------------------------------ helpers

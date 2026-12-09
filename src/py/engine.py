@@ -21,11 +21,11 @@ TEMPLATE = core.new_report(0)
 META_KEYS = ("id", "status", "lead_status", "step", "updated")
 FIXED_KEYS = ("photos", "report_type")      # the type is chosen once, when the report is made
 EDITABLE = [k for k in TEMPLATE if k not in META_KEYS + FIXED_KEYS]
-CHOICE_FIELDS = {"site_type": core.SITE_TYPES, "op_days": core.OP_DAYS, "nonveg": core.NONVEG,
-                 "segregated": core.SEGREGATED, "plant_size": core.PLANT_SIZES, "followup": core.FOLLOWUP,
-                 "waste_how_pick": core.WASTE_HOW_OPTS, "plant_model": core.PLANT_SIZES,
+CHOICE_FIELDS = {"op_days": core.OP_DAYS, "nonveg": core.NONVEG,
+                 "segregated": core.SEGREGATED, "followup": core.FOLLOWUP,
+                 "waste_how_pick": core.WASTE_HOW_OPTS,
                  "staff_trained": core.YES_NO, "manual_handed": core.YES_NO, "safety_brief": core.YES_NO,
-                 "meter_reset": ["Yes"], "gas_flame": core.GAS_FLAME, "gas_min": core.GAS_MINUTES,
+                 "meter_reset": ["Yes"], "gas_flame": core.GAS_FLAME,
                  **{k: opts for k, _, opts, _ in core.CHECKS}}
 MULTI_FIELDS = {"issues": core.ISSUES, "includes": core.INCLUDES, "peak_days": core.PEAK_DAYS,
                 "examples": list(core.EXAMPLES), "existing_pick": core.EXISTING_OPTS, "route_pick": core.ROUTE_OPTS,
@@ -88,6 +88,31 @@ def clean_field(key, v):
         return [o for o in MULTI_FIELDS[key] if o in v]
     if key == "people":
         return clean_people(v)
+    if key in ("plant_size", "plant_model"):   # one of the CHUGG sizes, steps of 75 up to 525
+        v = clean_str(v, 20)
+        if v and v not in core.PLANT_SIZES:
+            raise BadInput("Pick a CHUGG size: 75, 150, 225, 300, 375, 450 or 525.")
+        return v
+    if key == "gas_hrs":   # hours typed in, 0 to 24
+        v = re.sub(r"\D", "", str(v or ""))[:2]
+        if v and int(v) > 24:
+            raise BadInput("Hours go from 0 to 24.")
+        return v
+    if key == "gas_min":   # minutes typed in, 0 to 59
+        v = re.sub(r"\D", "", str(v or ""))[:2]
+        if v and int(v) > 59:
+            raise BadInput("Minutes go from 0 to 59.")
+        return v
+    if key == "meal_rows":
+        if not isinstance(v, list) or len(v) > 12:
+            raise BadInput("invalid value for meal_rows")
+        out = []
+        for m in v:
+            if not isinstance(m, dict):
+                raise BadInput("invalid value for meal_rows")
+            cnt = re.sub(r"\D", "", str(m.get("count", "")))[:6]
+            out.append({"meal": clean_str(m.get("meal", ""), 40), "count": cnt})
+        return out
     if key in SIG_KEYS:
         return clean_signature(v)
     if key in SIG_IMG_KEYS:
@@ -151,7 +176,7 @@ def summary_rows(rc):
     space = f"{rc['plant_l']} × {rc['plant_w']} ft" if rc["plant_l"] and rc["plant_w"] else "—"
     return [["CUSTOMER", core.dash(rc["customer"])], ["VISIT", core.fmt_date(rc["visit_date"])],
             ["SITE", f"{core.dash(rc['site_type'])}, {core.dash(rc['served'])} served/day" if rc["site_type"] else "—"],
-            ["MEALS PER DAY", core.dash(rc["meals"])],
+            ["MEALS PER DAY", core.meals_line(rc)],
             ["WASTE PER DAY", f"{rc['waste_kg']} kg" if rc["waste_kg"] else "—"],
             ["SPACE", space],
             ["KITCHEN DISTANCE", f"{rc['dist']} m" if rc["dist"] else "—"],
@@ -175,7 +200,7 @@ def lead_rows(rc):
             ["VISIT", core.fmt_date(rc["visit_date"])], ["REPORT DATE", core.fmt_date(rc["report_date"])],
             ["ADDRESS", core.dash(rc["address"])],
             ["WASTE PER DAY", f"{rc['waste_kg']} kg" if rc["waste_kg"] else "—"],
-            ["MEALS PER DAY", core.dash(rc["meals"])],
+            ["MEALS PER DAY", core.meals_line(rc)],
             ["SITE", f"{rc['site_type']}, {core.dash(rc['served'])} served/day" if rc["site_type"] else "—"],
             ["WASTE PROFILE", wp],
             ["UTILISATION", f"{round(kg / cap * 100)}% of {size}" if kg and cap else "—"],
@@ -198,7 +223,7 @@ def meta():
         "steps_post": core.steps_for({"report_type": core.POST}), "report_types": core.REPORT_TYPES,
         "designations": core.DESIGNATIONS, "existing_opts": core.EXISTING_OPTS, "waste_how_opts": core.WASTE_HOW_OPTS,
         "route_opts": core.ROUTE_OPTS, "when_opts": core.WHEN_OPTS, "install_locations": core.INSTALL_LOCATIONS,
-        "yes_no": core.YES_NO, "visit_reasons": core.VISIT_REASONS, "gas_flame": core.GAS_FLAME, "gas_minutes": core.GAS_MINUTES,
+        "yes_no": core.YES_NO, "meal_times": core.MEAL_TIMES, "crm_email": core.CRM_EMAIL.lower(), "avris_phone": core.AVRIS_PHONE, "size_step": core.SIZE_STEP, "size_max": core.SIZE_MAX, "visit_reasons": core.VISIT_REASONS, "gas_flame": core.GAS_FLAME, "gas_minutes": core.GAS_MINUTES,
         "checks": core.CHECKS, "actions": core.ACTIONS, "hour_tag": core.HOUR_TAG, "prefixes": core.PREFIXES,
         "waste_how_label": core.WASTE_HOW_LABEL, "step_req_msg": core.STEP_REQ_MSG,
         "rec_p1": core.REC_P1, "rec_p2": core.REC_P2, "org": core.ORG_NAME, "peak_days": core.PEAK_DAYS,
@@ -306,7 +331,7 @@ def _render(rc, kind, view="team"):
 
 def export(data_json, photos_json, kind, view="team"):
     r = full(json.loads(data_json))
-    return _render(core_view(r, json.loads(photos_json)), kind, "customer" if view == "customer" else "team")
+    return _render(core_view(r, json.loads(photos_json)), kind, "team")   # one document for everyone
 
 
 def cloud_row(item_json):
@@ -321,7 +346,7 @@ def cloud_row(item_json):
     return json.dumps({
         "Customer": r["customer"], "Visit date": r["visit_date"], "Address": r["address"].replace("\n", ", "),
         "Site type": r["site_type"], "Contact": contact, "Phone": first.get("contact", ""), "Email": first.get("email", ""),
-        "People served/day": r["served"], "Meals per day": r["meals"], "Waste per day (kg)": r["waste_kg"],
+        "People served/day": r["served"], "Meals per day": core.meals_total(r) or "", "Waste per day (kg)": r["waste_kg"],
         "Recommended plant": core.effective_size(rc), "Plant space (ft)": space, "Distance to kitchen (m)": r["dist"],
         "Follow-up": core.followup_line(rc).replace(" \u2013 ", ", "), "Prepared by": r["prepared_by"],
         "Lead status": item.get("lead_status", "") if item.get("status") == "sent" else "", "Photos": len(item["photos"]),
@@ -365,7 +390,7 @@ def _bulk_line(item):
     done = item["status"] == "sent"
     return [r["report_no"], core.rtype(r), r["customer"], r["visit_date"], r["report_date"], "completed" if done else "in progress",
             item["lead_status"] if done else "", r["address"].replace("\n", " "), r["site_type"], r["served"],
-            r["waste_kg"], r["meals"], core.effective_size(rc),
+            r["waste_kg"], core.meals_total(r) or "", core.effective_size(rc),
             f"{r['plant_l']} x {r['plant_w']}" if r["plant_l"] and r["plant_w"] else "", r["dist"],
             core.followup_line(rc).replace(" – ", ", "), contact, r["prepared_by"], item.get("sent_at", ""),
             item.get("updated", ""), item.get("updated_by", "")]
@@ -428,7 +453,7 @@ def email_content(data_json, photos_json, extra_json):
     follow = core.followup_line(rc).replace(" – ", ", ").replace("—", "").strip(", ")
     rows = [("Report no.", r["report_no"]), ("Customer", r["customer"]), ("Visit date", core.fmt_date(r["visit_date"])),
             ("Address", r["address"].replace("\n", ", ")), ("Site type", r["site_type"]), ("Contact on site", contact),
-            ("Waste generated", waste), ("Meals per day", r["meals"]), ("People served per day", r["served"]),
+            ("Waste generated", waste), ("Meals per day", core.meals_line(r)), ("People served per day", r["served"]),
             ("Recommended plant", core.effective_size(rc)), ("Space available", space),
             ("Distance to kitchen", f"{r['dist']} m" if r["dist"] else ""), ("Follow-up visit", follow),
             ("Prepared by", r["prepared_by"])]
@@ -485,23 +510,47 @@ def email_content(data_json, photos_json, extra_json):
 
 
 # ---------------------------------------------------------------- message to the customer (WhatsApp or email)
-def notice_text(rc):
-    """Short message telling the customer they approved the report. Plain words, no internal details."""
+def notice_text(rc, email=False):
+    """What the customer approved, said plainly. Only a confirmation; if they did not approve, they call AVRIS."""
     name = str(rc.get("cust_name") or "").strip() or "Sir/Madam"
-    kind = "post-installation visit report" if core.is_post(rc) else "site visit report"
-    return (f"Dear {name},\n\nThank you. You have approved the AVRIS {kind} {rc['report_no']} "
-            f"for {_val(rc['customer'], 'your site')}, visit date {core.fmt_date(rc['visit_date'])}.\n\n"
-            f"Prepared by: {_val(rc['prepared_by'], 'AVRIS team')}\n"
-            f"AVRIS Environment Technologies Private Limited")
+    post = core.is_post(rc)
+    kind = "Post-installation visit report" if post else "Pre-installation site visit report"
+    lines = [f"Dear {name},", "",
+             "This message confirms that you approved this AVRIS report:", "",
+             f"Report: {kind}", f"Report no.: {rc['report_no']}", f"Site: {_val(rc['customer'], '-')}",
+             f"Visit date: {core.visit_dates(rc) if post else core.fmt_date(rc['visit_date'])}",
+             f"Report date: {core.fmt_date(rc.get('report_date') or rc['visit_date'])}"]
+    if post:
+        if core.hour_ok(rc.get("hour_reading")):
+            lines.append(f"Hour metre reading: {core.hour_text(rc['hour_reading'])}")
+        act = [x for x in list(rc.get("action_pick") or []) + [t.strip() for t in str(rc.get("action_text", "")).split("\n") if t.strip()]]
+        if act:
+            lines.append("Action taken: " + "; ".join(act))
+    else:
+        size = core.effective_size(rc)
+        if size:
+            lines.append(f"Recommended plant: {size}" + (f" (waste {rc['waste_kg']} kg a day)" if str(rc.get("waste_kg", "")).strip() else ""))
+    who = ", ".join(x for x in (str(rc.get("cust_name", "")).strip(), str(rc.get("cust_designation", "")).strip()) if x)
+    if who:
+        lines.append(f"Approved by: {who}")
+    lines.append(f"AVRIS engineer: {_val(rc['prepared_by'], 'AVRIS team')}")
+    if email:
+        lines += ["", "Your copy of the report is attached as a PDF."]
+    lines += ["", "You do not need to do anything. This message only confirms your approval.", "",
+              "If you did NOT approve this report, contact AVRIS at once:",
+              f"Phone: {core.AVRIS_PHONE}", f"Email: {core.CRM_EMAIL}", "",
+              "AVRIS Environment Technologies Private Limited"]
+    return "\n".join(lines)
 
 
 def notice_content(data_json, photos_json):
     """Email to the customer, with their copy of the report attached by the page."""
     r = full(json.loads(data_json))
     rc = core_view(r, json.loads(photos_json))
-    text = notice_text(rc) + "\n\nYour copy of the report is attached as a PDF."
+    text = notice_text(rc, email=True)
     esc = lambda s: (str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
     html = ('<div style="font-family:Arial,Helvetica,sans-serif;color:#111827;font-size:14px;line-height:1.5">'
             + "".join(f"<p>{esc(par).replace(chr(10), '<br>')}</p>" for par in text.split("\n\n")) + "</div>")
-    return json.dumps({"subject": f"AVRIS visit report {r['report_no']} approved", "text": text, "html": html,
+    kind = "Post-installation visit report" if core.is_post(r) else "Site visit report"
+    return json.dumps({"subject": f"{kind} {r['report_no']} approved | {_val(r['customer'], 'AVRIS')}", "text": text, "html": html,
                        "to": str(r["cust_email"]).strip().lower()})

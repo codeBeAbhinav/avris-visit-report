@@ -106,3 +106,33 @@ The post-installation hour metre reading is typed into 7 boxes, like the paper f
 ## Post-installation report follows the paper form (26 November 2026)
 
 The post-installation report now follows AVRIS/INST/R03 row for row (28 rows, same wording and order), with "AVRIS/INST/R03  Rev No / Date: 00", S.No, Name (the AVRIS engineer) and Date of Visit at the top. Steps: Visit basics (with an optional last day for visits over several days), Plant and reason for visit (installed on, commissioned on, reason chips, problem, complaint date and by whom), People met, Hour metre, Waste and gas (bins × weight fills the total, flame quality, gas hours per day), Plant checks (rows 15 to 25, one tap each: Working / Not working / Not fitted and similar, with a note box when something is wrong, and an "All working" shortcut), Photos, Root cause and action taken (action chips plus your own lines), Follow-up, Check and send. Plant model and serial number are optional and print under "Additional details" with the report date, running hours and team remarks (left out of the customer copy). Training is now an action-taken option. Definitions: `CHECKS`, `ACTIONS`, `VISIT_REASONS` and `_post_pages` in `src/py/avris_core.py`.
+
+## Field feedback (26 November 2026)
+
+- **Type of site: Other** opens a box to type exactly what the site is; that text prints in the report.
+- **Meals served per day** (Waste profile): tap each meal served (Breakfast, Lunch, Snacks, Dinner, Midnight meal, or "+ Other meal" with its own name) and type the packs for each. The report prints each meal with its packs and the total; the total is used for waste per meal. Older reports with a single meals figure still work.
+- **What the waste includes** has Banana leaves and an **Others** box to type anything else.
+- **Plant size** comes in steps of 75 kg a day: CHUGG 75, 150, 225, 300, 375, 450 or 525 (`PLANT_SIZES`, `recommended_size` in `src/py/avris_core.py`). The next size up from the average waste per day is picked and marked RECOMMENDED (250 kg: CHUGG 300); another size can be tapped, with a warning when it is too small, and a warning above 525 kg to plan more than one plant. Both fixed paragraphs use the size (paragraph 1: size and capacity; paragraph 2: "By installing the CHUGG 300 food waste treatment system..."). Post-installation reports use the same sizes (optional).
+- **Gas used per day** (post-installation, step 5): hours with + / -, minutes typed in (0 to 59).
+
+## Sending the report, one preview, customer designation (26 November 2026)
+
+- **One preview** of the full report, still required before Generate. (The separate AVRIS team and Customer views are gone.)
+- **Customer designation** in the sign-off is typed in.
+- **Send report** (on the completed report, in place of the download buttons; downloads stay on the preview page): **Send both**, **Email only** or **WhatsApp only**. Send both opens WhatsApp with the message ready and sends the email at the same time; the app then asks whether the WhatsApp message went. The screen shows when each was sent and to whom.
+- **Sent to** lists the email addresses as tags, each with a × to remove it: the customer's email from the sign-off and CRM@avristech.com are added automatically, and more can be typed in. Everyone gets the same email with the customer copy of the report attached as a PDF. The list is kept per report on the device. (Settings, AVRIS team email: addresses saved there are added too.)
+- **The message** says what the customer approved (report type and number, site, visit and report dates, recommended plant or hour metre reading and action taken, who approved it, the AVRIS engineer), that it only confirms their approval, and that if they did not approve it they should contact AVRIS at once on +91 96005 18372 or CRM@avristech.com (`AVRIS_PHONE`, `CRM_EMAIL` in `src/py/avris_core.py`; text in `notice_text` in `src/py/engine.py`).
+
+## Profile, master login, sending and sizing (9 December 2026)
+
+- **Profile** (tap your name on Home) has two options. **Employee login**: your name, filled in as Prepared by, plus backup and restore. **Master login**: for AVRIS admins, with a password that the Google script checks on every request (`ADMIN_PASSWORD` in `cloud/Code.gs`). The password is kept only in this browser tab and is removed when you log out or close the tab.
+- **Master login screen** (`#/admin`): every report in the register spreadsheet (search, PDF and folder links), links to the register, Drive folder and hour metre sheet, the test buttons switch and test contacts, extra addresses for report emails, and a connection check. Only the master login can reopen or delete a completed report. Employees fill in reports and generate them.
+- **No connection settings on screen.** The web app URL and access key are built in (`src/cloud.js`) and cannot be seen or changed in the app. URLs saved on a device by older versions are removed.
+- **Test buttons** show only in the master login, and only after they are switched on. They fill **empty fields only** and never replace anything typed. There are no made-up contacts: the sign-off copies the customer details (people met), and only if those are empty does a test use the admin's own test number and email. "Mark preview as seen" is gone, so the preview is always required.
+- **Sign-off** copies the customer's name, designation (typed), mobile and email from the people met wherever the sign-off is still empty. WhatsApp and email go to the mobile and email shown there.
+- **Email**: To is the customer's email from the sign-off plus any extra addresses; **CRM@avristech.com is always in Cc** and cannot be removed. The script also adds CRM to Cc on every email it sends.
+- **One document.** There is one report: the preview, the PDF, the Word file and the email attachment are the same pages. Remarks are printed in it (the field says so).
+- **Steps menu on phones and tablets**: the ☰ Steps button next to Saved lists every step with its state; tap one to jump to it. Laptops keep the side column.
+- **Gas used per day** (post-installation): hours and minutes are both typed number fields (digits only; hours 0 to 24, minutes 0 to 59).
+- **Plant size** follows the load: the next size up in steps of 75 kg a day (200 kg: CHUGG 225, 250 kg: CHUGG 300), up to CHUGG 525. The size keeps following the waste figure until someone taps a size. Above 525 kg a day, the app and the report recommend a custom AVRIS solution and give the AVRIS phone and CRM email (`custom_note` in `src/py/avris_core.py`).
+- **Google script (protocol 4)**: update it from `cloud/Code.gs` (`cloud/SETUP.md`, step 7). Until then, CRM goes in To instead of Cc, and the master login says the script needs updating.

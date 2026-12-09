@@ -1,17 +1,15 @@
 'use strict';
 /* Built-in connection to the AVRIS register (Google Apps Script web app on workinprogresss69@gmail.com).
-   Every copy of the tool uses it unless a device saves its own URL and key in Settings, Google Drive.
-   The key is visible to anyone who opens this file's source, so share the file only inside AVRIS. */
+   Every copy of the tool uses it. It cannot be viewed or changed from the screens.
+   The key is still readable in this file's source, so share the file only inside AVRIS. */
 window.AVRIS_CLOUD_DEFAULT = {
   url: 'https://script.google.com/macros/s/AKfycbw8-0C9xDUSUJpslzchwuddrA3gEA_eDHxA4gMYeQYM_qACj7wf4luRwTOV195TFOXX/exec',
   key: 'uY4o6hRcf25Z8S_Wg6mwRcNlW7wEoiaT',
 };
 /* Google Drive and Sheets connection. Talks to the Apps Script web app in cloud/Code.gs:
    it issues report numbers, files each generated report in Drive and keeps the register in Google Sheets.
-   Without a connection saved on this device (Settings, Google Drive) the tool works exactly as before. */
+   Admin (master login) requests carry the admin password, which the script checks. */
 (() => {
-  const URL_OK = /^(https:\/\/script\.google\.com\/(a\/macros\/[^/\s]+|macros)\/s\/[A-Za-z0-9_-]+\/exec|http:\/\/(127\.0\.0\.1|localhost):\d+\/exec)$/;
-  let memCfg = null;
   const ls = {
     get(k) { try { return localStorage.getItem(k); } catch { return null; } },
     set(k, v) { try { localStorage.setItem(k, v); } catch { /* storage blocked: kept in memory only */ } },
@@ -19,21 +17,14 @@ window.AVRIS_CLOUD_DEFAULT = {
   };
   const fail = (code, msg) => Object.assign(new Error(msg), { code });
 
+  // The built-in connection is the only one. Nobody can see or change the URL and key from the screens.
+  // (Any URL and key saved on a device by older versions are removed.)
+  ls.del('avris.cloud.url'); ls.del('avris.cloud.key');
   function config() {
-    const url = memCfg ? memCfg.url : ls.get('avris.cloud.url');
-    const key = memCfg ? memCfg.key : ls.get('avris.cloud.key');
-    if (url && key) return { url, key, source: 'device' };
     const d = window.AVRIS_CLOUD_DEFAULT;
     return d && d.url && d.key ? { url: d.url, key: d.key, source: 'built-in' } : null;
   }
   const enabled = () => !!config();
-  function save(url, key) {
-    url = String(url || '').trim(); key = String(key || '').trim();
-    if (!URL_OK.test(url)) throw fail('CONFIG', 'That does not look like a web app URL. It starts with https://script.google.com/ and ends with /exec.');
-    if (key.length < 16) throw fail('CONFIG', 'The access key is too short. Copy the whole ACCESS_KEY value from the script.');
-    memCfg = { url, key }; ls.set('avris.cloud.url', url); ls.set('avris.cloud.key', key);
-  }
-  function clear() { memCfg = null; ls.del('avris.cloud.url'); ls.del('avris.cloud.key'); }
 
   async function call(op, payload = {}, ms = 45000, over = null) {
     const c = over || config();
@@ -77,9 +68,18 @@ window.AVRIS_CLOUD_DEFAULT = {
     return 'This browser cannot read the script at all. Two causes are common. 1) Who has access is not set to plain Anyone: open the URL in a private window; if it asks you to sign in, set Anyone, make a New version and deploy. 2) A browser extension or network filter blocks Google: try Chrome in a normal window with extensions off.';
   }
 
+  // The script's protocol, asked once per session. 4 and up: Cc to CRM, master login, the register list.
+  let proto = null;
+  async function protocol() {
+    if (proto) return proto;
+    try { const p = await call('ping', {}, 30000); proto = Number(p.protocol) || 1; } catch (e) { if (!isNetwork(e)) proto = 1; else throw e; }
+    return proto;
+  }
+  const isNetwork = (e) => !!e && e.code === 'NETWORK';
+
   window.AvrisCloud = {
-    config, enabled, save, clear, call, diagnose, explain,
-    ping: (url, key) => call('ping', {}, 30000, url ? { url, key } : null),
-    isNetwork: (e) => !!e && e.code === 'NETWORK',
+    config, enabled, call, diagnose, explain, protocol,
+    ping: () => call('ping', {}, 30000),
+    isNetwork,
   };
 })();

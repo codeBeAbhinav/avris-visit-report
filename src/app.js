@@ -542,7 +542,7 @@
   }
   const capSentences = (s) => String(s || '').replace(/(^|[.!?]\s+|\n\s*)([a-z])/g, (_, a, b) => a + b.toUpperCase()).replace(/\bi\b(?=[\s'\u2019,.!?]|$)/g, 'I');
   const CAPS = { words: capWords, sentences: capSentences, lower: (s) => String(s || '').trim().toLowerCase(), upper: (s) => String(s || '').trim().toUpperCase() };
-  const CAP_OF = { customer: 'words', address: 'words', prepared_by: 'words', cust_name: 'words', cust_email: 'lower', serial_no: 'upper', issues_text: 'sentences', existing_system: 'sentences', waste_how: 'sentences',
+  const CAP_OF = { customer: 'words', address: 'words', prepared_by: 'words', cust_name: 'words', cust_email: 'lower', includes_other: 'sentences', serial_no: 'upper', issues_text: 'sentences', existing_system: 'sentences', waste_how: 'sentences',
     peak: 'sentences', bulk: 'sentences', route: 'sentences', rec_extra: 'sentences', followup_when: 'sentences', remarks: 'sentences' };
 
   function fieldEl(label, o) {
@@ -614,7 +614,7 @@
     };
     const put = (nv) => { setField(key, nv); paint(); if (o.onChange) o.onChange(); };
     opts.forEach((v) => {
-      const b = h('button', { type: 'button', class: 'chip', onclick: () => {
+      const b = h('button', { type: 'button', class: 'chip', 'data-v': v, onclick: () => {
         put(o.multi ? (on(v) ? R[key].filter((x) => x !== v) : [...(R[key] || []), v]).sort((a, c) => opts.indexOf(a) - opts.indexOf(c)) : (R[key] === v ? '' : v));
       } }, o.multi ? h('span', { class: 'tick', 'aria-hidden': 'true' }) : null, v);
       btns.set(v, b); wrap.append(b);
@@ -682,6 +682,24 @@
   }
   // Two-chip Yes / No toggle
   const YN = (key, o = {}) => chips(S.meta.yes_no, key, o);
+  // CHUGG size: tap one of 75, 150, 225 ... 525. With a waste figure, the recommended size is marked.
+  function sizePicker(key, label, o = {}) {
+    const note = h('div');
+    const paint = () => {
+      const rec = o.recommend ? recSize(R.waste_kg) : '';
+      [...row.children].forEach((b) => { b.classList.toggle('rec', b.dataset.v === rec); });
+      const kg = num(R.waste_kg), cap = sizeCap(R[key]);
+      const lines = [];
+      if (rec) lines.push(['', `Waste ${kg} kg a day: recommended ${rec}.`]);
+      if (o.recommend && kg > (S.meta.size_max || 525)) lines.push(['big', `${kg} kg a day is more than our largest standard plant (CHUGG ${S.meta.size_max || 525}). AVRIS builds custom solutions for larger sites: ask the customer to talk to the AVRIS team on ${S.meta.avris_phone} or ${S.meta.crm_email}. The report says this too.`]);
+      else if (R[key] && kg && cap < kg) lines.push(['warn', `${R[key]} takes up to ${cap} kg a day, less than the ${kg} kg of waste.`]);
+      note.replaceChildren(...lines.map(([k, t]) => (k === 'big' ? h('div', { class: 'notice ok', style: 'margin:6px 0 0' }, t) : h('p', { class: 'hint' + (k ? ' warntxt' : ''), style: 'margin:4px 0 0' }, t))));
+    };
+    const row = chips(S.meta.plant_sizes, key, { onChange: () => { if (o.recommend) LS.del('avris.autosize.' + R.id); paint(); if (o.onChange) o.onChange(); } });   // a tap is a deliberate pick
+    row.classList.add('sizes');
+    setTimeout(paint, 0);
+    return group(label, h('div', null, row, note));
+  }
   // + / - for a small whole number
   function stepper(key, label, o = {}) {
     const val = h('input', { type: 'text', inputmode: 'numeric', class: 'stepval', 'aria-label': label, maxlength: 4 });
@@ -697,12 +715,16 @@
   // ---------------------------------------------------------------- numbers shared with the server
   const num = (s) => parseFloat(String(s || '').replace(/[^\d.]/g, '')) || 0;
   const sizeCap = (size) => parseInt((String(size || '').match(/\d+/) || ['0'])[0], 10);
-  const effSize = (r) => (r.report_type === POST ? r.plant_model || '' : r.plant_size || (num(r.waste_kg) ? (num(r.waste_kg) <= 75 ? 'CHUGG 75' : 'CHUGG 150') : ''));
+  // CHUGG sizes go up in steps of 75 kg/day, to 525. The next size up from the waste per day is recommended (250 kg: CHUGG 300).
+  const recSize = (kg) => { kg = num(kg); if (!(kg > 0)) return ''; const st = S.meta.size_step || 75, mx = S.meta.size_max || 525; return 'CHUGG ' + Math.max(st, Math.min(Math.ceil(kg / st) * st, mx)); };
+  const effSize = (r) => (r.report_type === POST ? r.plant_model || '' : r.plant_size || recSize(r.waste_kg));
   function recParas(r) {
-    const size = effSize(r) || 'CHUGG 150';
-    const out = [S.meta.rec_p1.replace('{size}', size).replace('{cap}', sizeCap(size))];
+    const size = effSize(r) || 'CHUGG ___';
+    const out = [S.meta.rec_p1.replace('{size}', size).replace('{cap}', sizeCap(size) || '___')];
     if ((r.rec_extra || '').trim()) out.push(r.rec_extra.trim());
-    out.push(S.meta.rec_p2);
+    out.push(S.meta.rec_p2.replace('{size}', size));
+    const kg = num(r.waste_kg), mx = S.meta.size_max || 525;
+    if (r.report_type !== POST && kg > mx) out.push(`At ${r.waste_kg} kg of waste a day, this site needs more than the largest standard plant (CHUGG ${mx}). AVRIS designs custom solutions for larger sites. Please contact the AVRIS team on ${S.meta.avris_phone} or ${S.meta.crm_email.replace(/^crm@/, 'CRM@')} to plan a system built for this site.`);
     return out;
   }
 
@@ -724,94 +746,37 @@
     const f = fieldEl('YOUR NAME', { ph: 'e.g. Priya Nair', cap: 'words', get: () => val, set: (v) => { val = v; } });
     f.input.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
     screen({
-      header: [tag(['AVRIS', true], ['Visit report', false]), ...title('Who is filling this in?', 'Your name is filled in as Prepared by on new reports. You only set it once on this device.')],
+      header: [tag(['AVRIS', true], ['Employee login', false]), ...title('Who is filling this in?', 'Your name is filled in as Prepared by on new reports. You only set it once on this device. Admins: the master login is under Profile.')],
       body: h('div', { class: 'stack' }, f.el), footer: [btn('Continue', 'primary', go)],
     });
     setTimeout(() => f.input.focus(), 50);
   }
-  function cloudGroup() {
+  // ---------------------------------------------------------------- profile: employee login and master login
+  // Employee login: a name on this device, filled in as Prepared by. Master login: a password checked by the
+  // Google script on every request (never stored in the browser beyond this tab). Only the master login sees
+  // the register, test buttons, Google connection status, usual recipients, and can reopen or delete completed reports.
+  const AUTH = {
+    get pw() { try { return sessionStorage.getItem('avris.admin.pw') || ''; } catch { return S.adminPw || ''; } },
+    set pw(v) { try { if (v) sessionStorage.setItem('avris.admin.pw', v); else sessionStorage.removeItem('avris.admin.pw'); } catch { /* blocked */ } S.adminPw = v; },
+  };
+  const isAdmin = () => !!AUTH.pw;
+  window.AvrisAuth = { isAdmin };
+  async function adminCall(op, extra = {}) {
     const C = window.AvrisCloud;
-    let curl = '', ckey = '';
-    const cfg = C.config();
-    const note = h('p', { class: 'hint' });
-    const paint = (extra) => {
-      note.replaceChildren(cfg || S.meta.cloud
-        ? `Connected${cfg && cfg.source === 'built-in' ? ' (built-in settings)' : ''}. Each generated report gets the next number from one shared counter and is filed in Google Drive and the register automatically. `
-        : 'Not connected. Reports are numbered on this device only and nothing is sent to Google. Paste the web app URL and access key from the script to connect. ', extra || '');
-    };
-    paint();
-    const uf = fieldEl('WEB APP URL', { ph: 'https://script.google.com/macros/s/…/exec', get: () => curl, set: (v) => { curl = v; } });
-    const kf = fieldEl('ACCESS KEY', { ph: 'ACCESS_KEY from the script', type: 'password', get: () => ckey, set: (v) => { ckey = v; } });
-    const link = (href, text) => h('a', { href, target: '_blank', rel: 'noopener', style: 'color:inherit;font-weight:700;margin-right:14px' }, text);
-    const test = async () => {
-      const prev = C.config();
-      try {
-        C.save(curl, ckey);
-        toast('Testing the connection…');
-        const p = await C.ping();
-        S.meta.cloud = true;
-        toast('Connected to Google Drive', 'ok');
-        paint(h('span', null, link(p.folder_url, 'Open Drive folder'), link(p.sheet_url, 'Open register'), p.hour_sheet_url ? link(p.hour_sheet_url, 'Open hour metre readings') : null));
-      } catch (e) {
-        if (prev && prev.source === 'device') C.save(prev.url, prev.key); else C.clear();
-        if (C.isNetwork(e) && navigator.onLine !== false) {
-          toast('Could not connect. The reason is shown under Google Drive.', 'err');
-          paint(h('div', { class: 'notice warn', style: 'margin-top:8px' }, 'Checking why…'));
-          const d = await C.diagnose(curl.trim());
-          paint(h('div', { class: 'notice warn', style: 'margin-top:8px' }, C.explain(d)));
-        } else toast(e.message, 'err');
-      }
-    };
-    const testBuiltIn = async () => {
-      try {
-        toast('Testing the connection…');
-        const p = await C.ping();
-        toast('Connected to Google Drive', 'ok');
-        paint(h('span', null, link(p.folder_url, 'Open Drive folder'), link(p.sheet_url, 'Open register'), p.hour_sheet_url ? link(p.hour_sheet_url, 'Open hour metre readings') : null,
-          p.protocol >= 3 ? null : h('div', { class: 'notice warn', style: 'margin-top:8px' }, 'The Google script is an older version. Post-installation numbers, the hour metre sheet and the customer email will not work yet. Update it from cloud/Code.gs (cloud/SETUP.md, step 6).')));
-      } catch (e) { toast(e.message, 'err'); }
-    };
-    return h('div', { class: 'stack' }, note, cfg && cfg.source === 'built-in' ? btn('Test connection', 'primary', testBuiltIn) : null,
-      uf.el, kf.el, btn(cfg && cfg.source === 'built-in' ? 'Use a different script' : 'Save and test', cfg && cfg.source === 'built-in' ? '' : 'primary', test),
-      cfg && cfg.source === 'device' ? btn('Disconnect', '', async () => {
-        if (!(await ask('Disconnect Google Drive?', 'Reports already saved stay in Drive. New reports would be numbered on this device only.', 'Disconnect', 'danger'))) return;
-        C.clear(); S.meta.cloud = C.enabled(); toast('Disconnected', 'ok'); showMe();
-      }) : null);
+    if (!C.enabled()) throw new Error('The Google register is not connected in this copy of the tool.');
+    try { return await C.call(op, { password: AUTH.pw, ...extra }, 60000); }
+    catch (e) {
+      if (/unknown request/i.test(e.message || '')) throw new Error('The Google script is an older version without the master login. Update it from cloud/Code.gs (cloud/SETUP.md, step 7).');
+      if (/wrong master password/i.test(e.message || '')) { AUTH.pw = ''; throw new Error('Wrong master password.'); }
+      throw e;
+    }
   }
-  function teamGroup() {
-    let v = LS.get('avris.recipients') || '';
-    const f = fieldEl('USUAL RECIPIENTS', { ph: 'name@company.com, other@company.com', type: 'email', inputmode: 'email', get: () => v, set: (x) => { v = x; } });
-    f.input.setAttribute('multiple', '');
-    return h('div', { class: 'stack' },
-      h('p', { class: 'hint' }, 'These addresses are filled in when you press Email to AVRIS team on a generated report. Saved on this device.'),
-      f.el, btn('Save recipients', '', () => {
-        const list = v.split(/[,;\s]+/).map((a) => a.trim()).filter(Boolean);
-        const bad = list.find((a) => !/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(a));
-        if (bad) { toast(`"${bad}" is not an email address.`, 'err'); return; }
-        LS.set('avris.recipients', list.join(', ')); toast('Saved', 'ok');
-      }));
+  function roleSwitch(active) {
+    return h('div', { class: 'roleseg', role: 'tablist' }, [['employee', 'Employee login'], ['master', 'Master login']].map(([k, t]) =>
+      h('button', { type: 'button', role: 'tab', 'aria-selected': active === k ? 'true' : 'false', class: 'seg-b' + (active === k ? ' on' : ''),
+        onclick: () => { if (k !== active) { S.profileTab = k; showMe(); } } }, t)));
   }
-  function testGroup() {
-    let mob = LS.get('avris.test.mobile') || '', em = LS.get('avris.test.email') || '';
-    const onoff = h('div', { class: 'chips' }, [['1', 'Test buttons on'], ['0', 'Off']].map(([v, t]) => h('button', { type: 'button', class: 'chip' + ((testOn() ? '1' : '0') === v ? ' on' : ''), onclick: (ev) => {
-      LS.set('avris.testmode', v); [...onoff.children].forEach((b) => b.classList.toggle('on', b === ev.target)); toast(v === '1' ? 'Test buttons are on' : 'Test buttons are off', 'ok');
-    } }, t)));
-    const mf = fieldEl('TEST MOBILE (FOR WHATSAPP)', { ph: '9876543210', type: 'tel', inputmode: 'tel', get: () => mob, set: (x) => { mob = x; } });
-    const ef = fieldEl('TEST EMAIL', { ph: 'you@example.com', type: 'email', inputmode: 'email', get: () => em, set: (x) => { em = x; } });
-    return h('div', { class: 'stack' },
-      h('p', { class: 'hint' }, 'Each step gets Fill this step and Fill whole report buttons. Test customers start with TEST. Turn this off before real use.'),
-      onoff,
-      h('p', { class: 'hint' }, 'Put your own number and email here to receive the test WhatsApp message and email.'),
-      mf.el, ef.el,
-      btn('Save test contacts', '', () => {
-        if (em.trim() && !/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(em.trim())) { toast(`"${em}" is not an email address.`, 'err'); return; }
-        LS.set('avris.test.mobile', mob.trim()); LS.set('avris.test.email', em.trim().toLowerCase()); toast('Saved', 'ok');
-      }));
-  }
-  function showMe() {
-    S.screen = 'me';
-    let val = ID.name;
-    const f = fieldEl('YOUR NAME', { cap: 'words', get: () => val, set: (v) => { val = v; } });
+  function backupGroup() {
     const pick = h('input', { type: 'file', accept: 'application/json,.json', class: 'hidden', onchange: async () => {
       const file = pick.files && pick.files[0];
       if (!file) return;
@@ -821,18 +786,145 @@
       } catch (e) { toast(e instanceof SyntaxError ? 'That file is not an AVRIS backup.' : e.message, 'err'); }
       pick.value = '';
     } });
+    return group('BACKUP', h('div', { class: 'stack' },
+      h('p', { class: 'hint' }, 'Reports are stored only in this browser on this device. Clearing browser data or switching phones loses them, so download a backup now and then. A backup holds every report and photo.'),
+      btn('Download backup', '', () => download('/api/backup', 'backup')),
+      h('label', { class: 'btn', style: 'cursor:pointer' }, 'Restore from backup', pick)));
+  }
+  function employeePane() {
+    let val = ID.name;
+    const f = fieldEl('YOUR NAME', { cap: 'words', get: () => val, set: (v) => { val = v; } });
+    return [
+      h('div', { class: 'card' }, h('div', { class: 'pad stack' },
+        h('span', { class: 'tl' }, 'SIGNED IN AS EMPLOYEE'),
+        h('b', { style: 'font-size:20px' }, ID.name),
+        h('p', { class: 'hint', style: 'margin:0' }, 'Your name is filled in as Prepared by on new reports and shown in the change history.'),
+        f.el,
+        btn('Save name', 'primary', () => { const v = val.trim(); if (!v) { toast('Please enter your name.', 'err'); return; } ID.name = capWords(v).slice(0, 60); LS.set('avris.name', ID.name); toast('Saved', 'ok'); showMe(); }))),
+      backupGroup(),
+    ];
+  }
+  function masterLoginPane() {
+    let pw = '';
+    const f = fieldEl('MASTER PASSWORD', { type: 'password', get: () => pw, set: (v) => { pw = v; } });
+    f.input.setAttribute('autocomplete', 'current-password');
+    const go = async () => {
+      if (!pw.trim()) { toast('Type the master password.', 'err'); return; }
+      if (navigator.onLine === false) { toast('The master login needs internet.', 'err'); return; }
+      AUTH.pw = pw.trim();
+      toast('Checking…');
+      try { const r = await adminCall('admin'); S.adminLinks = r; toast('Master login', 'ok'); location.hash = '#/admin'; }
+      catch (e) { AUTH.pw = ''; toast(e.message, 'err'); }
+    };
+    f.input.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+    return [h('div', { class: 'card' }, h('div', { class: 'pad stack' },
+      h('span', { class: 'tl' }, 'MASTER LOGIN'),
+      h('p', { class: 'hint', style: 'margin:0' }, 'For AVRIS admins only: the full register from the spreadsheet, editing completed reports, test buttons and the Google connection. The password is checked by the AVRIS Google script.'),
+      f.el, btn('Log in', 'primary', go)))];
+  }
+  function showMe() {
+    S.screen = 'me';
+    if (isAdmin() && S.profileTab !== 'employee') { location.replace('#/admin'); return; }
+    const tab = S.profileTab === 'master' ? 'master' : 'employee';
     screen({
-      header: [tag(['Settings', true]), ...title('You', 'Your name is filled in as Prepared by on new reports and shown in the change history.')],
-      body: h('div', { class: 'stack' }, f.el,
-        btn('Save name', 'primary', () => { const v = val.trim(); if (!v) return; ID.name = capWords(v).slice(0, 60); LS.set('avris.name', ID.name); toast('Saved', 'ok'); }),
-        group('GOOGLE DRIVE', cloudGroup()),
-        group('AVRIS TEAM EMAIL', teamGroup()),
-        group('TESTING', testGroup()),
-        group('BACKUP', h('div', { class: 'stack' },
-          h('p', { class: 'hint' }, 'Reports are stored only in this browser on this device. Clearing browser data or switching phones loses them, so download a backup now and then. A backup holds every report and photo.'),
-          btn('Download backup', '', () => download('/api/backup', 'backup')),
-          h('label', { class: 'btn', style: 'cursor:pointer' }, 'Restore from backup', pick)))),
+      header: [tag(['Profile', true]), ...title('Profile', tab === 'master' ? 'Master login for AVRIS admins.' : 'Who is filling in reports on this device.'), roleSwitch(tab)],
+      body: h('div', { class: 'stack' }, tab === 'master' ? masterLoginPane() : employeePane()),
       footer: [btn('Home', 'primary', goHome)],
+    });
+  }
+  // ---------------------------------------------------------------- master login: admin panel
+  function connGroup() {
+    const out = h('div', { class: 'stack' });
+    const L = S.adminLinks || {};
+    const link = (href, text) => (href ? h('a', { href, target: '_blank', rel: 'noopener', class: 'btn small' }, text) : null);
+    const paint = (msg, ok) => out.replaceChildren(h('div', { class: 'notice ' + (ok ? 'ok' : ok === false ? 'warn' : ''), style: 'margin:0' }, msg),
+      h('div', { class: 'row', style: 'flex-wrap:wrap' }, link(L.sheet_url, 'Open register (Sheet)'), link(L.folder_url, 'Open Drive folder'), link(L.hour_sheet_url, 'Hour metre readings'),
+        btn('Test connection', '', test, { small: true })));
+    const test = async () => {
+      paint('Testing…');
+      try { const p = await window.AvrisCloud.ping(); paint(`Connected. Script version ${p.protocol}. Email: ${p.email || 'unknown'}.` + (p.protocol >= 4 ? '' : ' This script is older than this app: update it from cloud/Code.gs.'), p.protocol >= 4); }
+      catch (e) { paint(e.message, false); }
+    };
+    paint(window.AvrisCloud.enabled() ? 'Built-in connection to the AVRIS register. It cannot be changed from the screens.' : 'Not connected.');
+    return out;
+  }
+  function registerGroup() {
+    const box = h('div', { class: 'stack' });
+    let rows = null, q = '';
+    const COLS = ['Report no.', 'Type', 'Customer', 'Visit date', 'Prepared by', 'Approved by (customer)', 'Record status', 'Customer notified'];
+    const search = h('input', { type: 'search', placeholder: 'Search the register', 'aria-label': 'Search the register', class: 'reg-search' });
+    search.addEventListener('input', () => { q = search.value.trim().toLowerCase(); paint(); });
+    const table = h('div', { class: 'reg-wrap' });
+    const paint = () => {
+      if (!rows) { table.replaceChildren(h('p', { class: 'empty spin' }, 'Loading the register…')); return; }
+      const list = q ? rows.filter((r) => Object.values(r).join(' ').toLowerCase().includes(q)) : rows;
+      if (!list.length) { table.replaceChildren(h('p', { class: 'empty' }, rows.length ? 'No rows match.' : 'The register is empty.')); return; }
+      const a = (href, t) => (href ? h('a', { href, target: '_blank', rel: 'noopener' }, t) : '');
+      table.replaceChildren(h('p', { class: 'hint', style: 'margin:0 0 6px' }, `${list.length} of ${rows.length} reports`),
+        h('table', { class: 'reg' }, h('thead', null, h('tr', null, COLS.map((k) => h('th', null, k)), h('th', null, 'Files'))),
+          h('tbody', null, list.map((r) => h('tr', { class: r['Record status'] === 'Void' ? 'void' : '' },
+            COLS.map((k) => h('td', { 'data-k': k }, r[k] || (k === 'Type' ? 'Pre-installation' : '—'))),
+            h('td', { 'data-k': 'Files' }, a(r.PDF, 'PDF'), ' ', a(r['Drive folder'], 'Folder')))))));
+    };
+    const load = async () => {
+      rows = null; paint();
+      try { const r = await adminCall('admin_list'); rows = r.rows || []; paint(); }
+      catch (e) { table.replaceChildren(h('div', { class: 'notice warn', style: 'margin:0' }, e.message)); }
+    };
+    box.append(h('div', { class: 'row', style: 'flex-wrap:wrap' }, search, btn('Reload', '', load, { small: true })), table);
+    load();
+    return box;
+  }
+  function teamGroup() {
+    let v = LS.get('avris.recipients') || '';
+    const f = fieldEl('ALSO EMAIL THESE ADDRESSES', { ph: 'name@avristech.com, other@avristech.com', type: 'email', inputmode: 'email', get: () => v, set: (x) => { v = x; } });
+    f.input.setAttribute('multiple', '');
+    return h('div', { class: 'stack' },
+      h('p', { class: 'hint' }, `Added to Sent to on every report sent from this device, next to the customer. ${S.meta.crm_email} is always copied (Cc) and does not need to be here.`),
+      f.el, btn('Save addresses', '', () => {
+        const list = v.split(/[,;\s]+/).map((a) => a.trim().toLowerCase()).filter(Boolean).filter((a) => a !== S.meta.crm_email);
+        const bad = list.find((a) => !/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(a));
+        if (bad) { toast(`"${bad}" is not an email address.`, 'err'); return; }
+        LS.set('avris.recipients', list.join(', ')); toast('Saved', 'ok');
+      }));
+  }
+  function testGroup() {
+    let mob = LS.get('avris.test.mobile') || '', em = LS.get('avris.test.email') || '';
+    const onoff = h('div', { class: 'chips' }, [['1', 'Test buttons on'], ['0', 'Off']].map(([v, t]) => h('button', { type: 'button', class: 'chip' + ((LS.get('avris.testmode') === '1' ? '1' : '0') === v ? ' on' : ''), onclick: (ev) => {
+      LS.set('avris.testmode', v); [...onoff.children].forEach((b) => b.classList.toggle('on', b === ev.target)); toast(v === '1' ? 'Test buttons are on (master login only)' : 'Test buttons are off', 'ok');
+    } }, t)));
+    const mf = fieldEl('TEST MOBILE (FOR WHATSAPP)', { ph: 'Your own 10-digit number', type: 'tel', inputmode: 'tel', get: () => mob, set: (x) => { mob = x; } });
+    const ef = fieldEl('TEST EMAIL', { ph: 'Your own email', type: 'email', inputmode: 'email', get: () => em, set: (x) => { em = x; } });
+    return h('div', { class: 'stack' },
+      h('p', { class: 'hint' }, 'Test buttons (Fill this step, Fill whole report) show only while you are in the master login on this device. They fill empty fields only and never replace anything already typed. The preview is still required.'),
+      onoff,
+      h('p', { class: 'hint' }, 'Used only when the customer details are empty: put your own number and email here so test messages reach you. Leave them empty to fill contacts by hand.'),
+      mf.el, ef.el,
+      btn('Save test contacts', '', () => {
+        const d = mob.replace(/\D/g, '').replace(/^91(?=\d{10}$)/, '');
+        if (mob.trim() && !/^[6-9]\d{9}$/.test(d)) { toast('The test mobile must be a 10-digit number.', 'err'); return; }
+        if (em.trim() && !/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(em.trim())) { toast(`"${em}" is not an email address.`, 'err'); return; }
+        LS.set('avris.test.mobile', mob.trim() ? d : ''); LS.set('avris.test.email', em.trim().toLowerCase()); toast('Saved', 'ok');
+      }));
+  }
+  function showAdmin() {
+    if (!isAdmin()) { S.profileTab = 'master'; location.replace('#/me'); return; }
+    S.screen = 'admin';
+    const logout = () => { AUTH.pw = ''; S.adminLinks = null; S.profileTab = 'employee'; toast('Logged out of the master login', 'ok'); location.hash = '#/me'; };
+    if (!S.adminLinks) adminCall('admin').then((r) => { S.adminLinks = r; if (S.screen === 'admin') showAdmin(); }).catch((e) => { toast(e.message, 'err'); if (!isAdmin()) location.replace('#/me'); });
+    screen({
+      header: [h('div', { class: 'row between' }, tag(['Profile', true], ['Master login', false]), h('button', { type: 'button', class: 'chip outline tiny', onclick: logout }, 'Log out')),
+        ...title('Master login', 'Admin tools. Employees on this device do not see them. Log out when you are done.')],
+      body: h('div', { class: 'stack' },
+        group('ALL REPORTS IN THE REGISTER (SPREADSHEET)', registerGroup()),
+        group('EDITING REPORTS', h('div', { class: 'stack' },
+          h('p', { class: 'hint', style: 'margin:0' }, 'While you are in the master login, completed reports on this device show Reopen to edit, and can be moved to the trash. Employees can only fill in and generate.'),
+          btn('Open completed reports', '', () => { S.tab = 'sent'; location.hash = '#/'; }, { small: true }))),
+        group('TESTING', testGroup()),
+        group('REPORT EMAIL', teamGroup()),
+        group('GOOGLE REGISTER CONNECTION', connGroup())),
+      footer: [btn('Home', 'primary', goHome)],
+      size: 'full',
     });
   }
 
@@ -859,7 +951,7 @@
       btn('All PDFs (ZIP)', '', () => download('/api/export/all.zip?tab=sent', 'PDFs'), { small: true })) : null;
     screen({
       header: [h('div', { class: 'row between' }, tag(['AVRIS', true], ['Visit report', false]),
-        h('button', { type: 'button', class: 'chip outline tiny', onclick: () => { location.hash = '#/me'; } }, ID.name)),
+        h('button', { type: 'button', class: 'chip outline tiny', 'aria-label': 'Profile', onclick: () => { location.hash = isAdmin() ? '#/admin' : '#/me'; } }, isAdmin() ? '★ Master · ' + ID.name : ID.name)),
       ...title('Site visit reports', 'Everything saves automatically on this device. Fill a report in, then generate the PDF.'), h('div', { class: 'home-tools' }, tabs, ftypes, search)],
       body: h('div', null, bulk, h('div', { id: 'list', class: 'list-grid', style: 'margin-top:12px' })),
       footer: [btn('New visit report', 'primary', newReport)],
@@ -895,7 +987,7 @@
     const tools = h('div', { class: 'tools' },
       r.deleted ? h('button', { type: 'button', class: 'chip outline tiny', style: 'background:#fff', onclick: () => restoreReport(r) }, 'Restore')
         : [h('button', { type: 'button', class: 'chip outline tiny', style: 'background:#fff', onclick: () => download(`/api/reports/${r.id}/export/pdf`, 'PDF') }, 'PDF'),
-          dangerChip('Delete', () => deleteReport(r))]);
+          sent && !isAdmin() ? null : dangerChip('Delete', () => deleteReport(r))]);
     return h('div', { class: 'card item' }, main, tools);
   }
   async function newReport() {
@@ -959,7 +1051,9 @@
     const [stepTitle, hint, key] = STEPS()[n];
     const prog = h('div', { class: 'progress', 'aria-hidden': 'true' }, STEPS().map((_, i) => h('i', { class: i <= n ? 'on' : '' })));
     const header = [
-      h('div', { class: 'row between' }, tag([typeShort(R.report_type), true], [`Step ${n + 1} of ${STEPS().length}`, false]), h('span', { id: 'saved', class: 'muted', style: 'font-size:11px' }, 'Saved'), prog),
+      h('div', { class: 'row between' }, tag([typeShort(R.report_type), true], [`Step ${n + 1} of ${STEPS().length}`, false]),
+        h('div', { class: 'row', style: 'gap:8px' }, h('span', { id: 'saved', class: 'muted', style: 'font-size:11px' }, 'Saved'),
+          h('button', { type: 'button', class: 'chip outline tiny stepsbtn', 'aria-haspopup': 'dialog', onclick: openStepsMenu }, '☰ Steps')), prog),
       ...title(stepTitle, hint),
       h('div', { id: 'presence', class: 'presence' }),
     ];
@@ -973,6 +1067,18 @@
     screen({ dark, header, body, footer, size: 'full', aside: n === last ? reportOverview({ dark: true }) : stepNav() }, keep);
     updatePresence();
     setSaveState(Object.keys(SV.pending).length ? 'saving' : 'saved');
+  }
+  // Phones and tablets: every step in a pop-up, to jump straight to one (laptops have the side column).
+  async function openStepsMenu() {
+    const miss = new Set((R.missing || []).map(([, st]) => st));
+    let close;
+    const list = h('ol', { class: 'snav stepsmenu' }, STEPS().map(([name], i) => h('li', null, h('button', {
+      type: 'button', class: 'snav-i' + (i === S.step ? ' cur' : '') + (miss.has(i) ? ' todo' : ' done'), 'aria-current': i === S.step ? 'step' : null,
+      onclick: () => { if (close) close(); if (i !== S.step) goStep(i); },
+    }, h('span', { class: 'n' }, miss.has(i) ? String(i + 1) : '✓'), h('span', { class: 't' }, name), miss.has(i) ? h('span', { class: 'flag' }, 'to fill') : null))));
+    const p = modal({ title: 'Jump to a step', body: list, actions: [{ label: 'Close', value: false }] });
+    close = () => { const x = document.querySelector('.modal-wrap .modal-x') || document.querySelector('.modal-wrap button'); if (x) x.click(); };
+    await p;
   }
   async function goStep(n) { await flush().catch(() => {}); location.hash = `#/r/${R.id}/${n + 1}`; }
   async function tryNext() {
@@ -1024,7 +1130,7 @@
     return out;
   }
   const step3 = () => [
-    group('TYPE OF SITE *', chips(S.meta.site_types, 'site_type')),
+    group('TYPE OF SITE *', P1('site_type', S.meta.site_types.filter((t) => t !== 'Other'), { cap: 'sentences', ph: 'Type exactly what the site is', label: 'Type of site' })),
     F('site_area', 'SITE AREA (SQ FT)', { ph: 'e.g. 250000', inputmode: 'numeric' }),
     cols(F('served', 'PEOPLE SERVED PER DAY *', { ph: 'e.g. 800', inputmode: 'numeric' }), F('kitchen_staff', 'KITCHEN STAFF', { ph: 'e.g. 45', inputmode: 'numeric' })),
     group('OPERATING DAYS PER WEEK *', chips(S.meta.op_days, 'op_days')),
@@ -1065,10 +1171,52 @@
       h('p', { class: 'hint' }, 'Add pictures of the waste in the Photos step.'),
     ];
   }
+  // Meals: tap each meal served and type the packs (plates) for it; the total feeds "waste per meal".
+  function mealsField() {
+    const wrap = h('div', { class: 'stack', style: 'gap:8px' });
+    const total = h('p', { class: 'hint', style: 'margin:0' });
+    const rows = () => (R.meal_rows || []).map((m) => ({ meal: m.meal || '', count: m.count || '' }));
+    const save = (list) => {
+      setField('meal_rows', list);
+      const t = list.reduce((a, m) => a + (parseInt(m.count, 10) || 0), 0);
+      setField('meals', t ? String(t) : '');
+      paintTotal();
+    };
+    const paintTotal = () => { const t = rows().reduce((a, m) => a + (parseInt(m.count, 10) || 0), 0); total.textContent = t ? `Total: ${t.toLocaleString('en-IN')} packs a day` : 'Tap each meal served, then type how many packs (plates) for it.'; };
+    const build = () => {
+      const list = rows();
+      const known = S.meta.meal_times;
+      const chipsRow = h('div', { class: 'chips multi' }, known.map((m) => {
+        const on = list.some((x) => x.meal === m);
+        return h('button', { type: 'button', class: 'chip' + (on ? ' on' : ''), 'aria-pressed': on, onclick: () => {
+          const l = rows();
+          save(on ? l.filter((x) => x.meal !== m) : [...l, { meal: m, count: '' }].sort((a, b) => (known.indexOf(a.meal) + 99 * (known.indexOf(a.meal) < 0)) - (known.indexOf(b.meal) + 99 * (known.indexOf(b.meal) < 0))));
+          build();
+          if (!on) setTimeout(() => { const ins = wrap.querySelectorAll('.mealrow input.cnt'); const i = rows().findIndex((x) => x.meal === m); if (ins[i]) ins[i].focus(); }, 30);
+        } }, h('span', { class: 'tick', 'aria-hidden': 'true' }), m);
+      }), h('button', { type: 'button', class: 'chip outline', onclick: () => { save([...rows(), { meal: '', count: '' }]); build(); setTimeout(() => { const ns = wrap.querySelectorAll('.mealrow input.nm'); if (ns.length) ns[ns.length - 1].focus(); }, 30); } }, '+ Other meal'));
+      const lines = list.map((m, i) => {
+        const custom = !known.includes(m.meal);
+        const cnt = h('input', { type: 'text', inputmode: 'numeric', class: 'cnt', maxlength: 6, placeholder: 'Packs', 'aria-label': `${m.meal || 'Meal'}: number of packs`, value: m.count });
+        cnt.addEventListener('input', () => { cnt.value = cnt.value.replace(/\D/g, ''); const l = rows(); l[i].count = cnt.value; save(l); });
+        const name = custom ? h('input', { type: 'text', class: 'nm', maxlength: 40, placeholder: 'Meal name, e.g. Evening tea', value: m.meal, 'aria-label': 'Meal name' }) : h('b', { class: 'nmb' }, m.meal);
+        if (custom) name.addEventListener('input', () => { const l = rows(); l[i].meal = name.value; save(l); });
+        if (custom) name.addEventListener('change', () => { const l = rows(); l[i].meal = capSentences(name.value.trim()); name.value = l[i].meal; save(l); });
+        return h('div', { class: 'mealrow' }, name, cnt, h('span', { class: 'unit' }, 'packs'),
+          h('button', { type: 'button', class: 'chip tiny outline', 'aria-label': 'Remove ' + (m.meal || 'meal'), onclick: () => { save(rows().filter((_, k) => k !== i)); build(); } }, '×'));
+      });
+      wrap.replaceChildren(chipsRow, ...lines, total);
+      paintTotal();
+    };
+    fieldRegs.set('meal_rows', { el: wrap, sync: build });
+    build();
+    return wrap;
+  }
   const step6 = () => [
-    F('meals', 'MEALS SERVED PER DAY *', { ph: 'e.g. 900', inputmode: 'numeric' }),
+    group('MEALS SERVED PER DAY * (TAP EACH MEAL, THEN TYPE THE PACKS)', mealsField()),
     group('NON-VEG SHARE OF WASTE *', chips(S.meta.nonveg, 'nonveg')),
     group('WHAT THE WASTE INCLUDES * (TAP ALL THAT APPLY)', chips(S.meta.includes, 'includes', { multi: true })),
+    F('includes_other', 'OTHERS (TYPE WHAT ELSE IS IN THE WASTE)', { ph: 'e.g. Coconut shells, paper cups', multi: true, spell: true }),
     group('SEGREGATED AT SOURCE? *', chips(S.meta.segregated, 'segregated')),
   ];
   function step7() {
@@ -1225,16 +1373,22 @@
 
   const LOCK_SVG = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="2.5" y="7" width="11" height="8" fill="currentColor"/><path d="M5 7V5a3 3 0 0 1 6 0v2" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>';
   function step9() {
-    if (!R.plant_size && effSize(R)) setField('plant_size', effSize(R));
-    const p1 = h('p', { class: 'lockp' }), p2 = h('p', { class: 'lockp' }, S.meta.rec_p2);
-    const refresh = () => { const size = effSize(R) || 'CHUGG 150'; p1.textContent = S.meta.rec_p1.replace('{size}', size).replace('{cap}', sizeCap(size)); };
+    // The size follows the load (next size up in steps of 75, up to 525) until someone taps a size themselves.
+    const want = recSize(R.waste_kg), auto = LS.get('avris.autosize.' + R.id);
+    if (want && R.plant_size !== want && (!R.plant_size || R.plant_size === auto)) { setField('plant_size', want); LS.set('avris.autosize.' + R.id, want); }
+    const p1 = h('p', { class: 'lockp' }), p2 = h('p', { class: 'lockp' });
+    const refresh = () => {
+      const size = effSize(R) || 'CHUGG ___';
+      p1.textContent = S.meta.rec_p1.replace('{size}', size).replace('{cap}', sizeCap(size) || '___');
+      p2.textContent = S.meta.rec_p2.replace('{size}', size);
+    };
     S.onDerived = refresh;
     refresh();
     const locked = (n, para) => h('div', { class: 'lockcard', 'aria-readonly': 'true', 'aria-label': `Standard paragraph ${n}, fixed text` },
       h('div', { class: 'lockhead' }, h('span', { class: 'lockchip' }, svgEl(LOCK_SVG), 'FIXED TEXT · CANNOT BE EDITED'), h('span', { class: 'locknum' }, `Standard paragraph ${n}`)), para);
     return [
-      group('PLANT SIZE', chips(S.meta.plant_sizes, 'plant_size', { onChange: refresh })),
-      h('p', { class: 'hint', style: 'margin:2px 0 0' }, 'The report prints the recommendation in this order. The two grey paragraphs are standard AVRIS wording and cannot be changed here; the plant size in the first one follows your pick above. Only the white box is yours to write in.'),
+      sizePicker('plant_size', 'PLANT SIZE *', { recommend: true, onChange: refresh }),
+      h('p', { class: 'hint', style: 'margin:2px 0 0' }, 'Sizes go up in steps of 75 kg a day. Both grey paragraphs change to match the size. Only the white box is yours to write in.'),
       locked(1, p1),
       h('div', { class: 'yourline' }, F('rec_extra', 'YOUR LINE ABOUT THIS SITE (OPTIONAL, EDITABLE)', { ph: 'e.g. The plant fits in the open area behind the kitchen, next to the service gate.', multi: true, spell: true })),
       locked(2, p2),
@@ -1245,7 +1399,7 @@
     const build = () => {
       extra.replaceChildren();
       if (['Yes', 'Maybe'].includes(R.followup)) extra.append(group('WHEN *', P1('followup_when', S.meta.when_opts, { otherLabel: 'Other time', ph: 'e.g. After Diwali' })),
-        F('remarks', 'REMARKS FOR THE AVRIS TEAM (NOT SHOWN TO THE CUSTOMER)', { ph: 'Anything else the team should know', multi: true, spell: true }));
+        F('remarks', 'REMARKS (PRINTED IN THE REPORT)', { ph: 'Anything else the team should know', multi: true, spell: true }));
     };
     S.onDerived = build;
     build();
@@ -1254,9 +1408,19 @@
 
   // ---------------------------------------------------------------- testing: fill a step (or the whole report) with sample data
   // Shown while testing is on (Settings, Testing). Sample customers start with "TEST" so they are easy to spot.
-  const testOn = () => LS.get('avris.testmode') !== '0';
-  const testMobile = () => LS.get('avris.test.mobile') || '9876543210';
-  const testEmail = () => LS.get('avris.test.email') || 'test@example.com';
+  const testOn = () => isAdmin() && LS.get('avris.testmode') === '1';   // master login only, off unless turned on
+  // No made-up contacts: a test only uses the admin's own test number and email (Master login, Testing), if set.
+  const testMobile = () => LS.get('avris.test.mobile') || '';
+  const testEmail = () => LS.get('avris.test.email') || '';
+  // The first person met with a name: the customer contact that the sign-off and messages use.
+  const firstContact = () => (R.people || []).find((x) => String(x.name || '').trim()) || null;
+  // Sign-off details taken from the customer details (people met); test values only where those are empty.
+  const custFromPeople = () => {
+    const p = firstContact() || {};
+    return { cust_name: capWords(String(p.name || '').trim()) || 'TEST Contact', cust_designation: capWords(String(p.designation || '').trim()) || pick0(S.meta.designations, 3),
+      cust_mobile: String(p.contact || '').trim() || testMobile(), cust_email: String(p.email || '').trim().toLowerCase() || testEmail() };
+  };
+  const pick0 = (a, i = 0) => (a && a.length ? a[Math.min(i, a.length - 1)] : '');
   const daysAgo = (n) => { const d = new Date(Date.now() - n * 86400000); return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`; };
   function testSig(name) {   // a scribble in the signature box's exact proportions, white paper, dark ink
     const [bw, bh] = S.meta.sig_box, W = bw * SIG_PX, H = bh * SIG_PX;
@@ -1296,28 +1460,28 @@
   function testValues(key) {
     const M = S.meta, pick = (a, i = 0) => (a && a.length ? a[Math.min(i, a.length - 1)] : '');
     const T = {
-      basics: { customer: R.customer && /^TEST/.test(R.customer) ? R.customer : 'TEST Taj Coromandel', address: '37 Mahatma Gandhi Road, Nungambakkam, Chennai 600034',
+      basics: { customer: 'TEST Taj Coromandel', address: '37 Mahatma Gandhi Road, Nungambakkam, Chennai 600034',
         visit_date: todayDmy(), report_date: todayDmy(), prev_visit: isPostR() ? daysAgo(30) : '' },
-      people: { people: [{ name: 'Ravi Kumar', designation: pick(M.designations, 3), contact: testMobile(), email: testEmail() },
-        { name: 'Meena S', designation: pick(M.designations, 2), contact: '9123456780', email: '' }] },
+      people: { people: [{ name: 'TEST Contact', designation: pick(M.designations, 3), contact: testMobile(), email: testEmail() }] },
       site: { site_type: pick(M.site_types), site_area: '25000', served: '800', kitchen_staff: '25', op_days: pick(M.op_days, 2) },
       situation: { issues: (M.issues || []).slice(0, 2), issues_text: 'Bins overflow on weekends.', existing_pick: (M.existing_opts || []).slice(0, 2), existing_system: 'Picked up once a day.' },
       waste: { waste_kg: '120', waste_how_pick: pick(M.waste_how_opts), waste_how: 'Three days of bins weighed.', peak_days: (M.peak_days || []).slice(1, 2),
         peak: 'Lunch, 12 to 2 pm.', peak_kg: '160', bulk: 'Banquet hall', bulk_kg: '40' },
-      profile: { meals: '1600', nonveg: pick(M.nonveg, 1), includes: (M.includes || []).slice(0, 3), segregated: pick(M.segregated) },
+      profile: { meal_rows: [{ meal: 'Breakfast', count: '300' }, { meal: 'Lunch', count: '700' }, { meal: 'Snacks', count: '200' }, { meal: 'Dinner', count: '400' }], meals: '1600',
+        nonveg: pick(M.nonveg, 1), includes: (M.includes || []).slice(0, 3), includes_other: 'Banana leaves from lunch service.', segregated: pick(M.segregated) },
       space: { plant_l: '20', plant_w: '12', dist: '35', route_pick: (M.route_opts || []).slice(0, 2), route: 'One door on the way.' },
-      rec: { plant_size: pick(M.plant_sizes, 1), rec_extra: 'Test line: install near the service entrance.' },
-      install: { plant_model: pick(M.plant_sizes, 1), serial_no: 'CH150-TEST-0042', install_date: daysAgo(45), commission_date: daysAgo(40), install_location: pick(M.install_locations, 1) },
+      rec: { plant_size: recSize(R.waste_kg), rec_extra: 'Test line: install near the service entrance.' },   // from the load, like a real report
+      install: { plant_model: 'CHUGG 150', serial_no: 'CH150-TEST-0042', install_date: daysAgo(45), commission_date: daysAgo(40), install_location: pick(M.install_locations, 1) },
       hour: { hour_reading: '0125030', prev_reading: '0101015', prev_reading_date: daysAgo(30), meter_reset: '' },
       complaint: { install_date: daysAgo(240), commission_date: daysAgo(210), visit_reason: pick(M.visit_reasons, 1), problem: 'Low gas production reported by the kitchen team.',
-        complaint_date: daysAgo(3), complaint_by: 'Ravi Kumar', complaint_mobile: testMobile(), plant_model: pick(M.plant_sizes, 1), serial_no: 'CH150-TEST-0042' },
+        complaint_date: daysAgo(3), complaint_by: (firstContact() || {}).name || 'TEST Contact', complaint_mobile: (firstContact() || {}).contact || testMobile(), plant_model: 'CHUGG 150', serial_no: 'CH150-TEST-0042' },
       wastegas: { bins_count: '4', bin_kg: '10', waste_kg: '40', gas_flame: pick(M.gas_flame, 1), gas_note: 'Flame is yellow at the edges.', gas_hrs: '1', gas_min: '30' },
       checks: Object.fromEntries((M.checks || []).flatMap(([k, , opts]) => (k === 'chk_crusher' ? [[k, 'Not working'], [k + '_note', 'Blade jammed with bones.']] : [[k, k === 'chk_leak' ? 'No' : opts[0]]]))),
       action: { root_cause: 'Bones in the feed jammed the crusher.', action_pick: (M.actions || []).slice(0, 2), action_text: 'Advised staff to keep bones out of the feed.' },
       training: { staff_trained: 'Yes', trained_count: '4', manual_handed: 'Yes', safety_brief: 'Yes' },
       followup: { followup: 'Yes', followup_when: pick(M.when_opts, 1), remarks: 'Test remark for the AVRIS team.' },
       check: { prepared_by: R.prepared_by || ID.name || 'Test User', prepared_sig: [], prepared_sig_img: testSig(R.prepared_by || ID.name || 'AVRIS'),
-        cust_name: 'Ravi Kumar', cust_designation: pick(M.designations, 3), cust_mobile: testMobile(), cust_email: testEmail(), cust_sig: [], cust_sig_img: testSig('Ravi Kumar') },
+        ...custFromPeople(), cust_sig: [], cust_sig_img: testSig((firstContact() || {}).name || 'TEST Contact') },
     };
     return T[key] || {};
   }
@@ -1328,18 +1492,28 @@
     const mf = fieldEl('YOUR MOBILE (WHATSAPP)', { ph: '98765 43210', type: 'tel', inputmode: 'tel', get: () => mob, set: (x) => { mob = x; } });
     const ef = fieldEl('YOUR EMAIL', { ph: 'you@example.com', type: 'email', inputmode: 'email', get: () => em, set: (x) => { em = x; } });
     const ok = await modal({ title: 'Where should test messages go?', icon: 'q',
-      body: h('div', { class: 'stack' }, h('p', null, 'The test customer gets your number and email, so the WhatsApp message and email reach you. You can change them in Settings, Testing.'), mf.el, ef.el),
-      actions: [{ label: 'Use sample ones', value: false }, { label: 'Save', kind: 'primary', value: true }] });
+      body: h('div', { class: 'stack' }, h('p', null, 'The test contact gets your own number and email, so the WhatsApp message and email reach you and nobody else. You can change them in the master login, Testing.'), mf.el, ef.el),
+      actions: [{ label: 'Skip, I will type them', value: false }, { label: 'Save', kind: 'primary', value: true }] });
     if (!ok) return;
     const d = mob.replace(/\D/g, '').replace(/^91(?=\d{10}$)/, '');
-    if (/^[6-9]\d{9}$/.test(d)) LS.set('avris.test.mobile', d); else if (mob.trim()) toast('That mobile number is not 10 digits, so the sample is used.', 'err');
+    if (/^[6-9]\d{9}$/.test(d)) LS.set('avris.test.mobile', d); else if (mob.trim()) toast('That mobile number is not 10 digits, so it was not saved.', 'err');
     if (/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(em.trim())) LS.set('avris.test.email', em.trim().toLowerCase());
   }
+  // Empty means nothing typed yet. Example amounts count as empty, because they are placeholders.
+  const isBlank = (k, v) => (R.examples || []).includes(k) || v == null || v === '' || (Array.isArray(v) && (!v.length || (k === 'people' && !v.some((x) => String(x.name || '').trim()))));
   async function testFill(key) {
-    if (key === 'check' || key === 'people') await testContacts();
-    for (const [k, v] of Object.entries(testValues(key))) setField(k, v);
+    if (key === 'people' && isBlank('people', R.people)) await testContacts();
+    // Only empty fields are filled. Anything already typed stays as it is.
+    let touched = false;
+    for (const [k, v] of Object.entries(testValues(key))) {
+      if (k.endsWith('_sig') || !isBlank(k, R[k])) continue;
+      if (k.endsWith('_sig_img') && !isBlank(k.replace('_img', ''), R[k.replace('_img', '')]) ) continue;
+      if (v === '' || (Array.isArray(v) && !v.length)) continue;
+      setField(k, v); touched = true;
+    }
     const ex = (R.examples || []).filter((k) => ((S.meta.examples || {})[k] || [])[2] !== key);
     if (ex.length !== (R.examples || []).length) setField('examples', ex);
+    if (!touched && key !== 'photos' && key !== 'hour') toast('Nothing to fill on this step: every field already has a value.');
     await flush();
     if (key === 'photos' && !R.photos.some((x) => x.tag !== S.meta.hour_tag)) {
       await testUpload('PLANT SPOT', 95, 'Plant spot', 'Proposed plant spot near the service entrance');
@@ -1369,14 +1543,12 @@
         h('button', { type: 'button', class: 'chip', onclick: () => runTest(() => testFill(key), () => { renderStep(true); toast('Step filled with test data', 'ok'); }) }, 'Fill this step'),
         h('button', { type: 'button', class: 'chip', onclick: () => runTest(async () => { for (const [, , k] of STEPS()) await testFill(k); },
           () => { if (last) renderStep(true); else location.hash = `#/r/${R.id}/${LAST() + 1}`; toast('Whole report filled. Now preview it.', 'ok'); }) }, 'Fill whole report'),
-        last ? h('button', { type: 'button', class: 'chip', onclick: () => runTest(async () => {
-          for (const v of ['team', 'customer']) await api('POST', `/api/reports/${R.id}/previewed`, { view: v });
-        }, () => { renderStep(true); toast('Both preview views marked as seen (testing only)', 'ok'); }) }, 'Mark preview as seen') : null));
+        h('span', { class: 'hint', style: 'margin:0' }, 'Fills empty fields only. The preview is still required.')));
   }
 
   // ---------------------------------------------------------------- post-installation steps
   const stepInstall = () => [
-    group('CHUGG PLANT MODEL *', chips(S.meta.plant_sizes, 'plant_model')),
+    sizePicker('plant_model', 'CHUGG PLANT SIZE'),
     F('serial_no', 'SERIAL NUMBER *', { ph: 'On the plate on the plant', cap: 'upper' }),
     cols(DF('install_date', 'INSTALLATION DATE *'), DF('commission_date', 'COMMISSIONING DATE', { clear: true })),
     group('WHERE IS IT INSTALLED?', P1('install_location', S.meta.install_locations, { cap: 'words', ph: 'Type the place' })),
@@ -1520,9 +1692,26 @@
     h('div', { class: 'subhead' }, 'COMPLAINT (IF ANY)'),
     DF('complaint_date', 'COMPLAINT RECEIVED ON', { clear: true }),
     cols(F('complaint_by', 'COMPLAINT BY (NAME)', { ph: 'Full name', cap: 'words' }), F('complaint_mobile', 'MOBILE', { ph: '10-digit mobile', type: 'tel', inputmode: 'tel' })),
-    group('PLANT MODEL (OPTIONAL)', chips(S.meta.plant_sizes, 'plant_model')),
+    sizePicker('plant_model', 'PLANT SIZE (OPTIONAL)'),
     F('serial_no', 'SERIAL NUMBER (OPTIONAL)', { ph: 'On the plate on the plant', cap: 'upper' }),
   ];
+  // Digits only, with a top limit; anything else is stopped before it is saved.
+  function numberField(key, label, maxVal, msgText) {
+    const f = F(key, label, { ph: '0', inputmode: 'numeric', max: 2 });
+    const msg = h('p', { class: 'hint warntxt', style: 'margin:4px 0 0' });
+    const inp = f.querySelector('input');
+    inp.setAttribute('pattern', '[0-9]*');
+    inp.addEventListener('keydown', (e) => { if (e.key.length === 1 && !/\d/.test(e.key) && !e.ctrlKey && !e.metaKey) e.preventDefault(); });
+    inp.addEventListener('input', (e) => {
+      let d = inp.value.replace(/\D/g, '').slice(0, 2);
+      msg.textContent = '';
+      if (d && +d > maxVal) { msg.textContent = msgText; d = ''; }
+      inp.value = d;
+    }, true);   // capture: runs before the field saves
+    return h('div', null, f, msg);
+  }
+  const hoursField = () => numberField('gas_hrs', 'HOURS (0 TO 24)', 24, 'Hours go from 0 to 24.');
+  const minutesField = () => numberField('gas_min', 'MINUTES (0 TO 59)', 59, 'Minutes go from 0 to 59. For 60 or more, add an hour.');
   function stepWasteGas() {
     const total = () => {   // bins × weight fills the total; it can still be typed over
       const n = num(R.bins_count), kg = num(R.bin_kg);
@@ -1536,7 +1725,9 @@
       h('div', { class: 'subhead' }, 'GAS'),
       group('GAS PRODUCTION (FLAME QUALITY) *', chips(S.meta.gas_flame, 'gas_flame')),
       F('gas_note', 'NOTE ON GAS (OPTIONAL)', { ph: 'e.g. Blue flame, steady', spell: true }),
-      cols(stepper('gas_hrs', 'GAS USED PER DAY: HOURS', { max: 24 }), group('MINUTES', chips(S.meta.gas_minutes, 'gas_min'))),
+      h('div', { class: 'subhead' }, 'GAS USED PER DAY (RUNNING TIME)'),
+      cols(hoursField(), minutesField()),
+      h('p', { class: 'hint', style: 'margin:0' }, 'Numbers only. For example 1 hour 30 minutes: type 1 and 30.'),
     ];
   }
   function stepChecks() {
@@ -1584,12 +1775,9 @@
       if (fill.length) w.replaceChildren(h('div', { class: 'notice', style: 'margin:0' }, `Still needed (${fill.length})`,
         fill.map(([label, st]) => h('div', { style: 'margin-top:8px' }, h('a', { href: `#/r/${R.id}/${st + 1}`, style: 'color:inherit;text-decoration:underline' }, label)))));
       else w.replaceChildren(h('div', { class: 'notice ok', style: 'margin:0' }, 'Everything is filled in.'));
-      const seen = R.preview_views || [];
-      const tick = (v, t) => h('span', { class: 'pvtick' + (seen.includes(v) ? ' on' : '') }, seen.includes(v) ? '✓ ' : '○ ', t);
       pv.replaceChildren(h('div', { class: 'notice ' + (R.preview_ok ? 'ok' : 'warn'), style: 'margin:0' },
         h('b', null, R.preview_ok ? 'Preview checked.' : 'Preview is required before Generate.'),
-        h('div', { style: 'margin-top:6px' }, tick('team', 'AVRIS team view'), '  ', tick('customer', 'Customer view')),
-        R.preview_ok ? null : h('div', { style: 'margin-top:6px' }, 'Open the preview and look at both views. Any change after that needs a new preview.')),
+        R.preview_ok ? null : h('div', { style: 'margin-top:6px' }, 'Open the preview and check every page. Any change after that needs a new preview.')),
         btn(R.preview_ok ? 'Preview again' : 'Open preview', R.preview_ok ? '' : 'primary', () => { location.hash = `#/r/${R.id}/preview`; }));
       const sb = $('footer .btn.send');
       if (sb) sb.replaceWith(sendButton());
@@ -1597,7 +1785,14 @@
     S.onDerived = refresh;
     SV.after = () => { if (S.screen === 'step' && S.step === LAST()) pullRemote().then((k) => { refresh(); applyRemote(k, ''); }).catch(() => {}); };
     setTimeout(refresh, 0);
-    // copy a person met into the customer sign-off
+    // The sign-off takes the customer's contact details from the people met, wherever the sign-off is still empty.
+    // Messages go to the mobile and email shown here; anything typed here is kept.
+    const fc = firstContact();
+    if (fc) {
+      const from = { cust_name: capWords(String(fc.name || '').trim()), cust_designation: capWords(String(fc.designation || '').trim()),
+        cust_mobile: String(fc.contact || '').trim(), cust_email: String(fc.email || '').trim().toLowerCase() };
+      Object.entries(from).forEach(([k, v]) => { if (v && !String(R[k] || '').trim()) setField(k, v); });
+    }
     const people = (R.people || []).filter((x) => (x.name || '').trim());
     const fillFrom = people.length ? h('div', { class: 'chips small' }, h('span', { class: 'tl', style: 'width:100%' }, 'FILL FROM PEOPLE MET'),
       people.map((x) => h('button', { type: 'button', class: 'chip', onclick: () => {
@@ -1613,13 +1808,13 @@
     paintMobile();
     const cust = h('div', { class: 'card custcard' }, h('div', { class: 'pad stack' },
       h('span', { class: 'tl' }, 'CUSTOMER SIGN-OFF'),
-      h('p', { class: 'hint', style: 'margin:0' }, 'The customer checks the report, then fills this in and signs.'),
+      h('p', { class: 'hint', style: 'margin:0' }, 'Filled in from the customer details (people met). The customer checks the report and signs. The WhatsApp message and the email go to the mobile and email below.'),
       fillFrom,
-      F('cust_name', 'CUSTOMER NAME *', { ph: 'Full name', onInput: () => { if (S.onCustName) S.onCustName(); } }),
-      group('DESIGNATION *', P1('cust_designation', S.meta.designations, { small: true, cap: 'words', ph: 'Type the designation', label: 'Designation' })),
+      F('cust_name', 'APPROVED BY: CUSTOMER NAME *', { ph: 'Full name of the person approving', onInput: () => { if (S.onCustName) S.onCustName(); } }),
+      F('cust_designation', 'DESIGNATION * (TYPE IT IN)', { ph: 'e.g. Facility manager', cap: 'words' }),
       F('cust_mobile', 'MOBILE NUMBER (WHATSAPP) *', { ph: '+91 98765 43210', type: 'tel', inputmode: 'tel', onInput: paintMobile }), mobileHint,
       F('cust_email', 'EMAIL *', { ph: 'name@company.com', type: 'email', inputmode: 'email' }),
-      h('p', { class: 'hint', style: 'margin:-6px 0 0' }, 'If WhatsApp does not go through, the approval is sent here by email.'),
+      h('p', { class: 'hint', style: 'margin:-6px 0 0' }, `The report is emailed here, with ${S.meta.crm_email} always in Cc.`),
       group('CUSTOMER SIGNATURE *', csig)));
     const exports = h('div', { class: 'row' }, ['pdf', 'docx', 'csv', 'zip'].map((k) => btn({ pdf: 'PDF', docx: 'Word', csv: 'CSV', zip: 'All files' }[k], '', () => download(`/api/reports/${R.id}/export/${k}`, k.toUpperCase()), { small: true })));
     return [warn, h('div', { class: 'only-narrow' }, reportOverview({ dark: true })),
@@ -1629,7 +1824,7 @@
       cust,
       h('div', { class: 'subhead' }, 'PREVIEW'),
       pv,
-      h('p', { class: 'hint' }, 'Generate locks the report and makes the PDF, Word and CSV. Then the customer gets a WhatsApp message.' + (S.meta.cloud ? ' Generate needs internet.' : '')),
+      h('p', { class: 'hint' }, 'Generate locks the report. Then send it to the customer on WhatsApp and email.' + (S.meta.cloud ? ' Generate needs internet.' : '')),
       exports];
   }
   // Signature: drawn on screen or a photo of a signed paper. Both are stored as one PNG with the exact
@@ -1860,14 +2055,51 @@
     if (s.startsWith('failed')) return h('div', { class: 'notice warn' }, 'The email did not go through. ' + s.slice(8), ' Press Email to AVRIS team again, or Share or Download the files.');
     return h('div', { class: 'notice' }, s.charAt(0).toUpperCase() + s.slice(1) + '. You can still Share or Download the PDF.');
   }
-  // ---------------------------------------------------------------- telling the customer
-  // WhatsApp first: a ready-made message opens in WhatsApp on this phone or computer, and the person taps Send.
-  // A web page cannot send WhatsApp messages by itself. If it did not go, the approval goes by email instead.
+  // ---------------------------------------------------------------- sending the report: WhatsApp and email
+  // WhatsApp opens with a ready message (a web page cannot press Send itself). Email goes through the Google script
+  // to everyone in Sent to: the customer's address from the sign-off and CRM, each removable, others can be added.
   const waLink = () => (R.wa_number ? `https://wa.me/${R.wa_number}?text=${encodeURIComponent(R.wa_text || '')}` : '');
-  function noticeLine() {
-    const n = R.notice;
-    if (n) { const d = new Date(n.at); return h('div', { class: 'notice ok' }, `Customer told: ${n.via === 'whatsapp' ? 'WhatsApp ' + (n.to || '') : 'email to ' + n.to}, ${d.getDate()} ${MON[d.getMonth()]} ${d.getFullYear()}.`); }
-    return h('div', { class: 'notice warn' }, 'The customer has not been told yet.');
+  const waShow = () => (R.wa_number ? '+' + R.wa_number.slice(0, 2) + ' ' + R.wa_number.slice(2, 7) + ' ' + R.wa_number.slice(7) : '');
+  const EMAIL_OK = (a) => /^[^\s@,;<>]+@[^\s@,;<>]+\.[a-z]{2,}$/i.test(a);
+  // Sent to: the customer's email from the sign-off (always the current one) plus any extra addresses.
+  // CRM is always copied (Cc) and cannot be removed.
+  const custMail = () => String(R.cust_email || '').trim().toLowerCase();
+  function extraTo() {
+    if (!S.sendTo) S.sendTo = {};
+    if (!S.sendTo[R.id]) {
+      let saved = null;
+      try { saved = JSON.parse(LS.get('avris.toextra.' + R.id) || 'null'); } catch { saved = null; }
+      const usual = (LS.get('avris.recipients') || '').split(/[,;\s]+/).map((x) => x.trim().toLowerCase()).filter(EMAIL_OK);
+      S.sendTo[R.id] = Array.isArray(saved) ? saved : usual;
+    }
+    return S.sendTo[R.id].filter((a) => a !== custMail() && a !== S.meta.crm_email);
+  }
+  const sendTo = () => [...new Set([custMail(), ...extraTo()].filter(EMAIL_OK))];
+  const keepTo = (list) => { S.sendTo[R.id] = list; LS.set('avris.toextra.' + R.id, JSON.stringify(list)); };
+  function toField(onChange) {   // customer and CRM fixed; extra addresses as tags with a × each
+    const wrap = h('div', { class: 'totags' });
+    const input = h('input', { type: 'email', inputmode: 'email', placeholder: 'Add another email address', 'aria-label': 'Add an email address', autocomplete: 'off' });
+    const add = () => {
+      const bits = input.value.split(/[,;\s]+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
+      if (!bits.length) return;
+      const bad = bits.find((x) => !EMAIL_OK(x));
+      if (bad) { toast(`"${bad}" is not an email address.`, 'err'); return; }
+      keepTo([...new Set([...extraTo(), ...bits])]); input.value = ''; paint(); input.focus();
+    };
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); add(); } });
+    const paint = () => {
+      const fixed = (kind, a) => h('span', { class: 'totag fixed' }, h('i', null, kind), a);
+      const tags = extraTo().map((a) => h('span', { class: 'totag' }, a,
+        h('button', { type: 'button', class: 'totag-x', 'aria-label': 'Remove ' + a, title: 'Remove', onclick: () => { keepTo(extraTo().filter((x) => x !== a)); paint(); } }, '×')));
+      wrap.replaceChildren(
+        h('div', { class: 'totag-row' }, h('span', { class: 'tl', style: 'width:100%' }, 'TO'),
+          EMAIL_OK(custMail()) ? fixed('Customer', custMail()) : h('span', { class: 'warntxt hint', style: 'margin:0' }, 'No customer email in the sign-off.'), ...tags),
+        h('div', { class: 'totag-row' }, h('span', { class: 'tl', style: 'width:100%' }, 'CC (ALWAYS)'), fixed('CRM', S.meta.crm_email)),
+        h('div', { class: 'totag-add' }, input, btn('Add', '', add, { small: true })));
+      if (onChange) onChange();
+    };
+    paint();
+    return wrap;
   }
   function waitBack() {   // resolves when the person comes back from WhatsApp (or after a short wait)
     return new Promise((res) => {
@@ -1878,104 +2110,69 @@
       const t = setTimeout(finish, 6000);
     });
   }
-  async function emailCustomer(quietOk) {
+  async function emailNow() {
+    const list = sendTo();
     if (!S.meta.email_enabled) { toast('Email needs the Google Drive connection. Connect it in Settings.', 'err'); return false; }
-    toast('Sending the email to the customer…');
+    if (!list.length) { toast('Add at least one email address to Sent to.', 'err'); return false; }
+    toast('Sending the email…');
     try {
-      const { report } = await api('POST', `/api/reports/${R.id}/notify`);
+      const { report } = await api('POST', `/api/reports/${R.id}/notify`, { to: list });
       R = report;
-      if (!quietOk) toast('Email sent to ' + R.cust_email, 'ok');
+      modal({ icon: 'check', tone: 'ok', title: 'Email sent', body: h('div', null, h('p', null, 'Sent to: ' + list.join(', ') + '.'), h('p', null, 'Cc: ' + S.meta.crm_email + '.'), h('p', { class: 'muted' }, 'The report is attached as a PDF.')) });
       return true;
     } catch (e) { toast(e.message, 'err'); return false; }
+    finally { if (S.screen === 'lead') renderLead(true); }
   }
-  async function tellCustomer() {
-    if (!R.wa_number) {   // no usable mobile number: go straight to email
-      const ok = await emailCustomer(true);
-      if (ok) modal({ icon: 'check', tone: 'ok', title: 'Email sent', body: `There was no WhatsApp number, so the approval went by email to ${R.cust_email}.` });
-      if (S.screen === 'lead') renderLead(true);
-      return;
-    }
-    const num = '+' + R.wa_number.slice(0, 2) + ' ' + R.wa_number.slice(2, 7) + ' ' + R.wa_number.slice(7);
-    const go = await modal({
-      title: 'Send on WhatsApp', icon: 'q', wide: true,
-      body: h('div', { class: 'stack' },
-        h('p', null, h('b', null, `To ${R.cust_name || 'the customer'}, ${num}`)),
-        h('div', { class: 'wa-msg' }, R.wa_text || ''),
-        h('p', { class: 'hint' }, 'WhatsApp opens with this message ready. Tap Send there, then come back here.')),
-      actions: [...(R.cust_email ? [{ label: 'Send email instead', value: 'email' }] : []), { label: 'Open WhatsApp', kind: 'primary', value: 'wa', href: waLink() }],
-    });
-    if (go === 'email') {
-      const ok = await emailCustomer(true);
-      if (ok) modal({ icon: 'check', tone: 'ok', title: 'Email sent', body: `The approval went by email to ${R.cust_email}, with their copy of the report.` });
-      if (S.screen === 'lead') renderLead(true);
-      return;
-    }
-    if (go !== 'wa') return;
+  async function afterWhatsApp(alsoEmailing) {
     await waitBack();
     const v = await modal({
       title: 'Did the WhatsApp message go?', icon: 'q',
-      body: h('p', null, `To ${R.cust_name || 'the customer'}, ${num}. If it did not, the approval goes by email instead.`),
-      actions: [{ label: 'No, send email', value: 'no' }, { label: 'Yes, it went', kind: 'primary', value: 'yes' }],
+      body: h('p', null, `To ${R.cust_name || 'the customer'}, ${waShow()}.`),
+      actions: [{ label: alsoEmailing ? 'No' : 'No, send email instead', value: 'no' }, { label: 'Yes, it went', kind: 'primary', value: 'yes' }],
     });
     if (v === 'yes') {
-      try { const { report } = await api('POST', `/api/reports/${R.id}/notice`, { via: 'whatsapp', to: '+' + R.wa_number }); R = report; toast('Saved: customer told on WhatsApp', 'ok'); }
+      try { const { report } = await api('POST', `/api/reports/${R.id}/notice`, { via: 'whatsapp', to: '+' + R.wa_number }); R = report; toast('Saved: sent on WhatsApp', 'ok'); }
       catch (e) { toast(e.message, 'err'); }
-    } else if (v === 'no') {
-      const ok = await emailCustomer(true);
-      if (ok) modal({ icon: 'check', tone: 'ok', title: 'Email sent', body: `The approval went by email to ${R.cust_email}, with their copy of the report.` });
-    }
+    } else if (v === 'no' && !alsoEmailing) await emailNow();
     if (S.screen === 'lead') renderLead(true);
   }
-  function customerBox() {
+  // Send both: the WhatsApp link opens from the tap itself (never blocked), the email goes at the same time.
+  const sendBoth = () => { const mail = emailNow(); afterWhatsApp(true); return mail; };
+  const waOnly = () => afterWhatsApp(false);
+  function sentLines() {
+    const fmt = (n) => { const d = new Date(n.at); return `${d.getDate()} ${MON[d.getMonth()]} ${d.getFullYear()}`; };
+    const wa = R.notice_wa, em = R.notice_email;
+    return h('div', { class: 'stack', style: 'gap:6px' },
+      h('div', { class: 'notice ' + (wa ? 'ok' : ''), style: 'margin:0' }, wa ? `WhatsApp sent to ${wa.to || waShow()}, ${fmt(wa)}.` : 'WhatsApp: not sent yet.'),
+      h('div', { class: 'notice ' + (em ? 'ok' : ''), style: 'margin:0' }, em ? `Email sent to ${em.to}${em.cc ? ' (cc ' + em.cc + ')' : ''}, ${fmt(em)}.` : 'Email: not sent yet.'));
+  }
+  function sendBox() {
     if (R.status !== 'sent' || R.deleted) return null;
-    return group('TELL THE CUSTOMER', h('div', { class: 'stack' },
-      noticeLine(),
-      h('p', { class: 'hint', style: 'margin:0' }, `${R.cust_name || 'Customer'}${R.cust_designation ? ', ' + R.cust_designation : ''}. ${R.wa_number ? 'WhatsApp +' + R.wa_number : 'No WhatsApp number'}. ${R.cust_email || 'No email'}.`),
-      h('div', { class: 'row', style: 'flex-wrap:wrap' },
-        btn('Send on WhatsApp', 'primary', tellCustomer, { disabled: !R.wa_number }),
-        btn('Send email', '', async () => { if (await emailCustomer()) renderLead(true); }, { disabled: !R.cust_email }),
-        btn('Customer copy (PDF)', '', () => download(`/api/reports/${R.id}/export/pdf?view=customer`, 'PDF'), { small: true }))));
+    const canMail = !!S.meta.email_enabled, canWa = !!R.wa_number;
+    const msg = h('details', { class: 'msgpeek' }, h('summary', null, 'See the message'), h('div', { class: 'wa-msg' }, R.wa_text || ''));
+    const waA = (label, kind, fn) => h('a', { class: 'btn ' + kind, href: waLink(), target: '_blank', rel: 'noopener', onclick: () => { fn(); } }, label);
+    const buttons = h('div', { class: 'row', style: 'flex-wrap:wrap' },
+      canWa && canMail ? waA('Send both', 'primary', sendBoth) : null,
+      canMail ? btn('Email only', canWa ? '' : 'primary', emailNow) : null,
+      canWa ? waA('WhatsApp only', canMail ? '' : 'primary', waOnly) : null);
+    return group('SEND REPORT', h('div', { class: 'stack' },
+      sentLines(),
+      h('p', { class: 'hint', style: 'margin:0' }, canWa ? `WhatsApp to ${R.cust_name || 'customer'}, ${waShow()}.` : 'No WhatsApp number in the customer sign-off.'),
+      h('span', { class: 'tl' }, 'EMAIL'),
+      canMail ? toField() : h('p', { class: 'hint' }, 'Connect Google Drive in Settings to send email.'),
+      msg, buttons,
+      h('p', { class: 'hint', style: 'margin:0' }, 'The email carries the report as a PDF (the same document as the preview). To change the customer mobile or email, reopen the report. In WhatsApp, tap Send, then come back here.')));
   }
   function renderLead(keep) {
     const m = S.meta;
     const justSent = S.justSent; S.justSent = false;
-    let to = LS.get('avris.recipients') || '', note = '';
-    const toF = fieldEl('SEND TO', { ph: 'name@company.com, other@company.com', get: () => to, set: (v) => { to = v; }, type: 'email', inputmode: 'email' });
-    toF.input.setAttribute('multiple', '');
-    const noteF = fieldEl('ADD A NOTE (OPTIONAL)', { ph: 'Shown at the top of the email', multi: true, get: () => note, set: (v) => { note = v; } });
-    const sendBtn = btn((R.email_status || '').startsWith('sent') ? 'Email to AVRIS team again' : 'Email to AVRIS team', 'primary', async () => {
-      const list = to.split(/[,;\s]+/).map((a) => a.trim()).filter(Boolean);
-      if (!list.length) { toast('Enter at least one email address.', 'err'); toF.input.focus(); return; }
-      if (sendBtn.disabled) return;
-      sendBtn.disabled = true; sendBtn.textContent = 'Sending…';
-      try {
-        toast('Preparing the PDF and Word files and sending…');
-        const { report } = await api('POST', `/api/reports/${R.id}/email`, { to: list, note });
-        LS.set('avris.recipients', list.join(', '));
-        R = report;
-        modal({ icon: 'check', tone: 'ok', title: 'Email sent', body: h('div', null, h('p', null, 'The report went to ' + list.join(', ') + '.'), h('p', { class: 'muted' }, 'The PDF and Word files are attached, and the email is logged in the register.')), actions: [{ label: 'Done', kind: 'primary', value: true }] });
-      } catch (e) {
-        toast(e.message, 'err');
-        try { await pullRemote(true); } catch { /* keep the screen */ }
-      }
-      renderLead(true);
-    });
-    const emailBox = m.email_enabled && R.status === 'sent' && !R.deleted
-      ? group('EMAIL TO AVRIS TEAM', h('div', { class: 'stack' },
-        h('p', { class: 'hint' }, 'Sends a ready-made email with this report attached as PDF and Word, and a summary of the visit in the message.'),
-        R.email_subject ? h('div', { class: 'notice', style: 'margin:0' }, h('b', null, 'Subject: '), R.email_subject) : null,
-        toF.el, noteF.el,
-        h('div', { class: 'row', style: 'flex-wrap:wrap' }, sendBtn, navigator.share ? btn('Share…', '', sharePdf) : null),
-        h('p', { class: 'hint' }, ((m.allowed_email_domains || []).length ? 'Addresses must end in ' + m.allowed_email_domains.map((d) => '@' + d).join(', ') + '. ' : '') + 'Separate several addresses with commas. Set the usual list in Settings.')))
-      : (navigator.share ? h('div', { class: 'row' }, btn('Share…', '', sharePdf)) : (R.status === 'sent' && !R.deleted
-        ? h('p', { class: 'hint' }, 'Connect Google Drive in Settings to email reports to the AVRIS team.') : null));
     const status = h('div', { class: 'chips' });
     m.lead_status.forEach((s) => status.append(h('button', { type: 'button', class: 'chip' + (R.lead_status === s ? ' on' : ''), onclick: async () => {
       try { await api('PUT', `/api/reports/${R.id}/lead`, { lead_status: s }); R.lead_status = s; [...status.children].forEach((b) => b.classList.toggle('on', b.textContent === s)); }
       catch (e) { toast(e.message, 'err'); }
     } }, s)));
     const hist = h('div', { class: 'hist' }, h('ul', null, (R.history || []).map((e) => h('li', null, h('b', null, e.who || 'Someone'), ' ', e.action, e.detail ? ` (${e.detail})` : '', ' · ', ago(e.ts)))));
-    const canReopen = R.status === 'sent' && !R.deleted;
+    const canReopen = R.status === 'sent' && !R.deleted && isAdmin();   // master login only
     screen({
       header: [tag(['Lead', true]), ...title(R.customer || 'Untitled visit', R.deleted ? 'This report is in the trash.' : 'Set where this lead is in the pipeline.'), h('div', { id: 'presence', class: 'presence' })],
       body: h('div', { class: 'lead-grid' },
@@ -1985,16 +2182,15 @@
           ord(8, group('HISTORY', hist))),
         h('div', { class: 'lg-side' },
           ord(1, h('div', { class: 'stack' },
-            justSent ? h('div', { class: 'notice ok' }, m.email_enabled ? 'Report generated. Email it to the AVRIS team below, or download the files.' : 'Report generated. Download it below or use Share to send it from your phone.') : null,
+            justSent ? h('div', { class: 'notice ok' }, 'Report generated. Send it to the customer below.') : null,
             emailStatusLine(),
             driveLine(),
             R.deleted ? btn('Restore from trash', 'primary', async () => { try { await api('POST', `/api/reports/${R.id}/restore`); const k = await pullRemote(); applyRemote(k, ''); toast('Restored', 'ok'); location.replace('#/lead/' + R.id); } catch (e) { toast(e.message, 'err'); } }) : null)),
           ord(3, R.status === 'sent' ? group('LEAD STATUS', status) : null),
-          ord(3, customerBox()),
-          ord(4, group('DOWNLOAD', h('div', { class: 'row' }, ['pdf', 'docx', 'csv', 'zip'].map((k) => btn({ pdf: 'PDF', docx: 'Word', csv: 'CSV', zip: 'All files' }[k], k === 'pdf' ? 'primary' : '', () => download(`/api/reports/${R.id}/export/${k}`, k.toUpperCase()), { small: true }))))),
-          ord(5, emailBox),
-          ord(6, h('div', { class: 'row' },
+          ord(2, sendBox()),
+          ord(6, h('div', { class: 'row', style: 'flex-wrap:wrap' },
             btn('Preview report', '', () => { location.hash = `#/r/${R.id}/preview`; }),
+            navigator.share && R.status === 'sent' ? btn('Share…', '', sharePdf) : null,
             canReopen ? btn('Reopen to edit', '', async () => {
               if (!(await ask('Reopen this report?', 'It moves back to In progress so it can be edited, until you generate it again.', 'Reopen to edit'))) return;
               try { const { report } = await api('POST', `/api/reports/${R.id}/reopen`); R = report; location.hash = `#/r/${R.id}/1`; } catch (e) { toast(e.message, 'err'); }
@@ -2008,16 +2204,17 @@
         const c = R.cloud;
         const v = await modal({
           icon: 'check', tone: 'ok', title: 'Report generated',
-          body: h('div', null, h('p', { class: 'big-no' }, R.report_no || ''), h('p', null, (R.customer || 'This visit') + ' is now in Completed. Now tell the customer they approved it.'),
+          body: h('div', null, h('p', { class: 'big-no' }, R.report_no || ''), h('p', null, (R.customer || 'This visit') + ' is now in Completed. Send it to the customer now.'),
+            h('p', { class: 'muted' }, [R.wa_number ? `WhatsApp: ${R.cust_name || 'customer'}, ${waShow()}` : 'No WhatsApp number', m.email_enabled ? `Email: ${sendTo().join(', ') || 'nobody yet'}, cc ${m.crm_email}` : ''].filter(Boolean).join('. ') + '.'),
             c && c.saved ? h('p', { class: 'muted' }, 'Saved to Google Drive and the register.') : c && c.pending ? h('p', { class: 'muted' }, 'Not on Google Drive yet. Use Retry on this screen.') : null),
-          actions: [{ label: 'Later', value: false }, ...(m.email_enabled && !R.deleted ? [{ label: 'Email to AVRIS team', value: 'email' }] : []),
-            { label: R.wa_number ? 'Tell customer on WhatsApp' : 'Email the customer', kind: 'primary', value: 'tell' }],
+          actions: [{ label: 'Later', value: false },
+            ...(m.email_enabled && sendTo().length ? [{ label: R.wa_number ? 'Email only' : 'Send email', kind: R.wa_number ? '' : 'primary', value: 'email' }] : []),
+            ...(R.wa_number && m.email_enabled && sendTo().length ? [{ label: 'Send both', kind: 'primary', value: 'both', href: waLink() }]
+              : R.wa_number ? [{ label: 'Send on WhatsApp', kind: 'primary', value: 'wa', href: waLink() }] : [])],
         });
-        if (v === 'tell') { tellCustomer(); return; }
-        if (v === 'email' && document.body.contains(toF.input)) {
-          toF.input.scrollIntoView({ behavior: REDUCED() ? 'auto' : 'smooth', block: 'center' });
-          setTimeout(() => toF.input.focus(), 350);
-        }
+        if (v === 'both') sendBoth();
+        else if (v === 'wa') waOnly();
+        else if (v === 'email') emailNow();
       }, REDUCED() ? 0 : 450);
     }
   }
@@ -2078,8 +2275,7 @@
     const nav = S.nav;
     if (!(await ensureReport(id)) || nav !== S.nav) return;
     S.screen = 'preview';
-    let wide = false, lay = null, imgs = {}, view = 'team';
-    const layouts = {};
+    let wide = false, lay = null, imgs = {};
     const editing = R.can_edit;
     const back = () => { location.hash = editing ? `#/r/${R.id}/${LAST() + 1}` : '#/lead/' + R.id; };
     const pages = h('div', { class: 'pages' }, h('p', { class: 'empty spin' }, 'Building preview…'));
@@ -2089,53 +2285,37 @@
       pages.replaceChildren(...lay.pages.map((pg) => { const cv = h('canvas'); drawPage(cv, pg, s, imgs); return cv; }));
     };
     const zoom = h('div', { class: 'chips', style: 'margin-bottom:10px' }, [['FIT', false], ['100%', true]].map(([t, w]) => h('button', { type: 'button', class: 'chip' + (wide === w ? ' on' : ''), onclick: (ev) => { wide = w; [...ev.target.parentNode.children].forEach((b) => b.classList.toggle('on', b === ev.target)); render(); } }, t)));
-    // two views: the full report for the AVRIS team, and the copy the customer receives
+    // one preview: the full report
     const seen = new Set(R.preview_views || []);
-    const VIEWS = [['team', 'AVRIS team'], ['customer', 'Customer']];
-    const tabs = h('div', { class: 'chips pvtabs', role: 'tablist', 'aria-label': 'Preview view' });
-    const about = h('div', { class: 'notice', style: 'margin:0 0 10px' });
     const done = h('div', { class: 'row', style: 'margin-top:12px;flex-wrap:wrap' });
-    const paintTabs = () => {
-      tabs.replaceChildren(...VIEWS.map(([k, t]) => h('button', { type: 'button', role: 'tab', 'aria-selected': view === k, class: 'chip' + (view === k ? ' on' : ''), onclick: () => show(k) },
-        editing ? (seen.has(k) ? '✓ ' : '○ ') : '', t)));
-      about.replaceChildren(view === 'team'
-        ? h('span', null, h('b', null, 'AVRIS team view. '), 'The full report, with the remarks for the team.')
-        : h('span', null, h('b', null, 'Customer view. '), 'The copy the customer gets. Team remarks are left out.'));
-      const all = VIEWS.every(([k]) => seen.has(k));
-      done.replaceChildren(...(editing ? [
-        btn('Back to edit', '', back),
-        all ? btn('Looks correct: go to Generate', 'primary', back)
-          : btn(`Now open the ${seen.has('team') ? 'Customer' : 'AVRIS team'} view`, 'primary', () => show(seen.has('team') ? 'customer' : 'team')),
-      ] : []));
-    };
-    const mark = async (k) => {
-      if (!editing || seen.has(k)) return;
-      try { const r = await api('POST', `/api/reports/${R.id}/previewed`, { view: k }); seen.clear(); r.views.forEach((v) => seen.add(v)); R.preview_views = r.views; R.preview_ok = r.preview_ok; paintTabs(); }
+    const paintDone = () => done.replaceChildren(...(editing ? [btn('Back to edit', '', back), btn('Looks correct: go to Generate', 'primary', back)] : []));
+    const mark = async () => {
+      if (!editing || seen.has('team')) return;
+      try { const r = await api('POST', `/api/reports/${R.id}/previewed`, { view: 'team' }); r.views.forEach((v) => seen.add(v)); R.preview_views = r.views; R.preview_ok = r.preview_ok; }
       catch (e) { toast(e.message, 'err'); }
     };
-    async function show(k) {
-      view = k; paintTabs();
-      if (!layouts[k]) { pages.replaceChildren(h('p', { class: 'empty spin' }, 'Building preview…')); layouts[k] = await api('GET', `/api/reports/${id}/layout?view=${k}`); }
-      if (nav !== S.nav || view !== k) return;
-      lay = layouts[k];
+    async function show() {
+      pages.replaceChildren(h('p', { class: 'empty spin' }, 'Building preview…'));
+      lay = await api('GET', `/api/reports/${id}/layout?view=team`);
+      if (nav !== S.nav) return;
       render();
-      mark(k);
+      mark();
     }
     screen({
       wide: true, size: 'full',
-      header: [tag(['Preview', true], [typeShort(R.report_type), false]), ...title('Report preview', editing ? 'Check both views before you generate.' : 'This is what the PDF and Word file contain.')],
-      body: h('div', null, tabs, about, zoom, pages, done,
-        h('div', { class: 'row', style: 'margin-top:12px' }, ['pdf', 'docx', 'csv', 'zip'].map((k) => btn({ pdf: 'PDF', docx: 'Word', csv: 'CSV', zip: 'All files' }[k], '', () => download(`/api/reports/${R.id}/export/${k}${k === 'pdf' && view === 'customer' ? '?view=customer' : ''}`, k.toUpperCase()), { small: true })))),
+      header: [tag(['Preview', true], [typeShort(R.report_type), false]), ...title('Report preview', editing ? 'Check every page before you generate.' : 'This is what the PDF and Word file contain.')],
+      body: h('div', null, zoom, pages, done,
+        h('div', { class: 'row', style: 'margin-top:12px' }, ['pdf', 'docx', 'csv', 'zip'].map((k) => btn({ pdf: 'PDF', docx: 'Word', csv: 'CSV', zip: 'All files' }[k], '', () => download(`/api/reports/${R.id}/export/${k}`, k.toUpperCase()), { small: true })))),
       footer: [btn('Home', '', goHome, { fixed: true, w: 84 }), btn('Back', 'primary', back)],
     });
-    paintTabs();
+    paintDone();
     try {
       const wanted = [['logo:iso', '/api/logo/iso'], ['logo:avrislh', '/api/logo/avrislh']];
       (R.photos || []).forEach((ph) => wanted.push(['photo:' + ph.file, photoPath(id, ph.file)]));
       await Promise.all([...new Map(wanted).entries()].map(async ([k, path]) => { try { imgs[k] = await loadImg(await blobUrl(path)); } catch { imgs[k] = null; } }));
       if (R.prepared_sig_img) imgs['sig:prepared'] = await loadImg(R.prepared_sig_img);
       if (R.cust_sig_img) imgs['sig:cust'] = await loadImg(R.cust_sig_img);
-      if (nav === S.nav) await show('team');
+      if (nav === S.nav) await show();
     } catch (e) { pages.replaceChildren(h('p', { class: 'empty' }, e.message)); }
   }
 
@@ -2160,6 +2340,7 @@
     if ((m = /^\/r\/([a-f0-9]+)\/preview$/.exec(hash))) return openPreview(m[1]);
     if ((m = /^\/lead\/([a-f0-9]+)$/.exec(hash))) return openLead(m[1]);
     if (hash === '/me') return showMe();
+    if (hash === '/admin') return showAdmin();
     return showHome();
   }
 

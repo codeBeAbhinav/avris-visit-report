@@ -74,3 +74,10 @@ What changes:
 - Changing the script later: the same **Manage deployments** steps keep the same URL.
 - Open the tool in Chrome, Edge or Safari. Some preview panes block connections to Google.
 - Share the Drive folder or the Sheet with colleagues from Drive in the normal way. The script's data stays private to your account until you do.
+
+## 7. Update for the master login and CRM in Cc (December 2026, protocol 4)
+
+1. Open the script, select everything in Code.gs and paste the new `cloud/Code.gs` over it.
+2. Check the line `const ADMIN_PASSWORD = '...'`. This is the master login password. Change it to your own if you like (at least 8 characters), and keep it private.
+3. Save. Choose Deploy, Manage deployments, the pencil icon, Version: New version, Deploy. The URL stays the same.
+4. In the app: Profile, Master login, type the password. The register list should appear.
