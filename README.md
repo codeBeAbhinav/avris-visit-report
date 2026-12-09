@@ -136,3 +136,10 @@ The post-installation report now follows AVRIS/INST/R03 row for row (28 rows, sa
 - **Gas used per day** (post-installation): hours and minutes are both typed number fields (digits only; hours 0 to 24, minutes 0 to 59).
 - **Plant size** follows the load: the next size up in steps of 75 kg a day (200 kg: CHUGG 225, 250 kg: CHUGG 300), up to CHUGG 525. The size keeps following the waste figure until someone taps a size. Above 525 kg a day, the app and the report recommend a custom AVRIS solution and give the AVRIS phone and CRM email (`custom_note` in `src/py/avris_core.py`).
 - **Google script (protocol 4)**: update it from `cloud/Code.gs` (`cloud/SETUP.md`, step 7). Until then, CRM goes in To instead of Cc, and the master login says the script needs updating.
+
+## Sign in (9 December 2026, later)
+
+- The first screen is **Sign in**: **Bharath V** or **Employee**. Bharath V is the only master login and signs in with the password (checked by the Google script). Employees type their name; nobody else can use the name Bharath V.
+- Bharath V's sign-in lasts until the tab is closed or he signs out; the next visit asks for the password again. Employees stay signed in on their device.
+- Profile: employees see their name, backup and **Sign out**. Bharath V goes straight to the master tools, with **Sign out** at the top.
+- Code: `showLogin`, `MASTER_NAME` and `signOut` in `src/app.js`.

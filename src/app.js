@@ -736,20 +736,54 @@
   function showError(msg, retry) {
     screen({ header: [tag(['AVRIS', true], ['Visit report', false]), ...title('Something went wrong', msg)], body: h('div'), footer: [btn('Try again', 'primary', retry)] });
   }
-  function showNameScreen(after) {
-    let val = ID.name;
-    const go = () => {
-      const v = val.trim();
-      if (!v) { toast('Please enter your name.', 'err'); return; }
-      ID.name = capWords(v).slice(0, 60); LS.set('avris.name', ID.name); after();
-    };
-    const f = fieldEl('YOUR NAME', { ph: 'e.g. Priya Nair', cap: 'words', get: () => val, set: (v) => { val = v; } });
-    f.input.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+  // The first screen: sign in as Bharath V (the only master login, with the password) or as an employee (a name).
+  const MASTER_NAME = 'Bharath V';
+  const isMasterName = (v) => /^bharath(\s+v\.?)?$/i.test(String(v || '').trim());
+  function showLogin(after) {
+    S.screen = 'login';
+    const tab = S.loginTab || (LS.get('avris.role') === 'master' ? 'master' : 'employee');
+    const pick = h('div', { class: 'roleseg', role: 'tablist', 'aria-label': 'Who is signing in' }, [['master', MASTER_NAME], ['employee', 'Employee']].map(([k, t]) =>
+      h('button', { type: 'button', role: 'tab', 'aria-selected': tab === k ? 'true' : 'false', class: 'seg-b' + (tab === k ? ' on' : ''),
+        onclick: () => { if (k !== tab) { S.loginTab = k; showLogin(after); } } }, t)));
+    let body, go, focus;
+    if (tab === 'master') {
+      let pw = '';
+      const f = fieldEl('PASSWORD', { type: 'password', get: () => pw, set: (v) => { pw = v; } });
+      f.input.setAttribute('autocomplete', 'current-password');
+      go = async () => {
+        if (!pw.trim()) { toast('Type the password.', 'err'); return; }
+        if (navigator.onLine === false) { toast('Signing in as ' + MASTER_NAME + ' needs internet.', 'err'); return; }
+        AUTH.pw = pw.trim();
+        toast('Checking…');
+        try {
+          const r = await adminCall('admin');
+          S.adminLinks = r; ID.name = MASTER_NAME; LS.set('avris.name', MASTER_NAME); LS.set('avris.role', 'master'); S.loginTab = null;
+          toast('Signed in as ' + MASTER_NAME, 'ok'); after();
+        } catch (err) { AUTH.pw = ''; toast(err.message, 'err'); }
+      };
+      body = h('div', { class: 'card' }, h('div', { class: 'pad stack' }, h('span', { class: 'tl' }, 'MASTER LOGIN'), h('b', { style: 'font-size:20px' }, MASTER_NAME),
+        h('p', { class: 'hint', style: 'margin:0' }, 'Full register, editing completed reports, test buttons and the Google connection. The password is checked by the AVRIS Google script.'), f.el));
+      focus = f.input;
+    } else {
+      let val = isMasterName(ID.name) ? '' : ID.name;
+      const f = fieldEl('YOUR NAME', { ph: 'e.g. Priya Nair', cap: 'words', get: () => val, set: (v) => { val = v; } });
+      go = () => {
+        const v = val.trim();
+        if (!v) { toast('Please enter your name.', 'err'); return; }
+        if (isMasterName(v)) { toast(MASTER_NAME + ' signs in with the ' + MASTER_NAME + ' option and the password.', 'err'); return; }
+        AUTH.pw = ''; ID.name = capWords(v).slice(0, 60); LS.set('avris.name', ID.name); LS.set('avris.role', 'employee'); S.loginTab = null; after();
+      };
+      body = h('div', { class: 'card' }, h('div', { class: 'pad stack' }, h('span', { class: 'tl' }, 'EMPLOYEE LOGIN'),
+        h('p', { class: 'hint', style: 'margin:0' }, 'Your name is filled in as Prepared by on new reports. You only set it once on this device.'), f.el));
+      focus = f.input;
+    }
+    focus.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') go(); });
     screen({
-      header: [tag(['AVRIS', true], ['Employee login', false]), ...title('Who is filling this in?', 'Your name is filled in as Prepared by on new reports. You only set it once on this device. Admins: the master login is under Profile.')],
-      body: h('div', { class: 'stack' }, f.el), footer: [btn('Continue', 'primary', go)],
+      header: [tag(['AVRIS', true], ['Visit report', false]), ...title('Sign in', 'Who is using the tool on this device?'), pick],
+      body: h('div', { class: 'stack' }, body),
+      footer: [btn(tab === 'master' ? 'Sign in' : 'Continue', 'primary', go)],
     });
-    setTimeout(() => f.input.focus(), 50);
+    setTimeout(() => focus.focus(), 50);
   }
   // ---------------------------------------------------------------- profile: employee login and master login
   // Employee login: a name on this device, filled in as Prepared by. Master login: a password checked by the
@@ -767,14 +801,9 @@
     try { return await C.call(op, { password: AUTH.pw, ...extra }, 60000); }
     catch (e) {
       if (/unknown request/i.test(e.message || '')) throw new Error('The Google script is an older version without the master login. Update it from cloud/Code.gs (cloud/SETUP.md, step 7).');
-      if (/wrong master password/i.test(e.message || '')) { AUTH.pw = ''; throw new Error('Wrong master password.'); }
+      if (/wrong master password/i.test(e.message || '')) { AUTH.pw = ''; throw new Error('Wrong password for ' + MASTER_NAME + '.'); }
       throw e;
     }
-  }
-  function roleSwitch(active) {
-    return h('div', { class: 'roleseg', role: 'tablist' }, [['employee', 'Employee login'], ['master', 'Master login']].map(([k, t]) =>
-      h('button', { type: 'button', role: 'tab', 'aria-selected': active === k ? 'true' : 'false', class: 'seg-b' + (active === k ? ' on' : ''),
-        onclick: () => { if (k !== active) { S.profileTab = k; showMe(); } } }, t)));
   }
   function backupGroup() {
     const pick = h('input', { type: 'file', accept: 'application/json,.json', class: 'hidden', onchange: async () => {
@@ -800,35 +829,18 @@
         h('b', { style: 'font-size:20px' }, ID.name),
         h('p', { class: 'hint', style: 'margin:0' }, 'Your name is filled in as Prepared by on new reports and shown in the change history.'),
         f.el,
-        btn('Save name', 'primary', () => { const v = val.trim(); if (!v) { toast('Please enter your name.', 'err'); return; } ID.name = capWords(v).slice(0, 60); LS.set('avris.name', ID.name); toast('Saved', 'ok'); showMe(); }))),
+        btn('Save name', 'primary', () => { const v = val.trim(); if (!v) { toast('Please enter your name.', 'err'); return; } if (isMasterName(v)) { toast(MASTER_NAME + ' is the master login. Sign out and choose ' + MASTER_NAME + '.', 'err'); return; } ID.name = capWords(v).slice(0, 60); LS.set('avris.name', ID.name); toast('Saved', 'ok'); showMe(); }))),
       backupGroup(),
     ];
   }
-  function masterLoginPane() {
-    let pw = '';
-    const f = fieldEl('MASTER PASSWORD', { type: 'password', get: () => pw, set: (v) => { pw = v; } });
-    f.input.setAttribute('autocomplete', 'current-password');
-    const go = async () => {
-      if (!pw.trim()) { toast('Type the master password.', 'err'); return; }
-      if (navigator.onLine === false) { toast('The master login needs internet.', 'err'); return; }
-      AUTH.pw = pw.trim();
-      toast('Checking…');
-      try { const r = await adminCall('admin'); S.adminLinks = r; toast('Master login', 'ok'); location.hash = '#/admin'; }
-      catch (e) { AUTH.pw = ''; toast(e.message, 'err'); }
-    };
-    f.input.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
-    return [h('div', { class: 'card' }, h('div', { class: 'pad stack' },
-      h('span', { class: 'tl' }, 'MASTER LOGIN'),
-      h('p', { class: 'hint', style: 'margin:0' }, 'For AVRIS admins only: the full register from the spreadsheet, editing completed reports, test buttons and the Google connection. The password is checked by the AVRIS Google script.'),
-      f.el, btn('Log in', 'primary', go)))];
-  }
+  const signOut = () => { AUTH.pw = ''; S.adminLinks = null; LS.del('avris.role'); S.loginTab = null; toast('Signed out', 'ok'); if (location.hash === '#/' || !location.hash) route(); else location.hash = '#/'; };
   function showMe() {
     S.screen = 'me';
-    if (isAdmin() && S.profileTab !== 'employee') { location.replace('#/admin'); return; }
-    const tab = S.profileTab === 'master' ? 'master' : 'employee';
+    if (isAdmin()) { location.replace('#/admin'); return; }
     screen({
-      header: [tag(['Profile', true]), ...title('Profile', tab === 'master' ? 'Master login for AVRIS admins.' : 'Who is filling in reports on this device.'), roleSwitch(tab)],
-      body: h('div', { class: 'stack' }, tab === 'master' ? masterLoginPane() : employeePane()),
+      header: [h('div', { class: 'row between' }, tag(['Profile', true], ['Employee', false]), h('button', { type: 'button', class: 'chip outline tiny', onclick: signOut }, 'Sign out')),
+        ...title('Profile', 'Signed in as an employee on this device. To sign in as ' + MASTER_NAME + ', sign out first.')],
+      body: h('div', { class: 'stack' }, employeePane()),
       footer: [btn('Home', 'primary', goHome)],
     });
   }
@@ -908,13 +920,13 @@
       }));
   }
   function showAdmin() {
-    if (!isAdmin()) { S.profileTab = 'master'; location.replace('#/me'); return; }
+    if (!isAdmin()) { location.replace('#/'); return; }
     S.screen = 'admin';
-    const logout = () => { AUTH.pw = ''; S.adminLinks = null; S.profileTab = 'employee'; toast('Logged out of the master login', 'ok'); location.hash = '#/me'; };
-    if (!S.adminLinks) adminCall('admin').then((r) => { S.adminLinks = r; if (S.screen === 'admin') showAdmin(); }).catch((e) => { toast(e.message, 'err'); if (!isAdmin()) location.replace('#/me'); });
+    const logout = signOut;
+    if (!S.adminLinks) adminCall('admin').then((r) => { S.adminLinks = r; if (S.screen === 'admin') showAdmin(); }).catch((e) => { toast(e.message, 'err'); if (!isAdmin()) route(); });
     screen({
-      header: [h('div', { class: 'row between' }, tag(['Profile', true], ['Master login', false]), h('button', { type: 'button', class: 'chip outline tiny', onclick: logout }, 'Log out')),
-        ...title('Master login', 'Admin tools. Employees on this device do not see them. Log out when you are done.')],
+      header: [h('div', { class: 'row between' }, tag(['Profile', true], ['Master login', false]), h('button', { type: 'button', class: 'chip outline tiny', onclick: logout }, 'Sign out')),
+        ...title(MASTER_NAME, 'Master login. Employees do not see these tools. Sign out when you are done.')],
       body: h('div', { class: 'stack' },
         group('ALL REPORTS IN THE REGISTER (SPREADSHEET)', registerGroup()),
         group('EDITING REPORTS', h('div', { class: 'stack' },
@@ -951,7 +963,7 @@
       btn('All PDFs (ZIP)', '', () => download('/api/export/all.zip?tab=sent', 'PDFs'), { small: true })) : null;
     screen({
       header: [h('div', { class: 'row between' }, tag(['AVRIS', true], ['Visit report', false]),
-        h('button', { type: 'button', class: 'chip outline tiny', 'aria-label': 'Profile', onclick: () => { location.hash = isAdmin() ? '#/admin' : '#/me'; } }, isAdmin() ? '★ Master · ' + ID.name : ID.name)),
+        h('button', { type: 'button', class: 'chip outline tiny', 'aria-label': 'Profile', onclick: () => { location.hash = isAdmin() ? '#/admin' : '#/me'; } }, isAdmin() ? '★ ' + MASTER_NAME : ID.name)),
       ...title('Site visit reports', 'Everything saves automatically on this device. Fill a report in, then generate the PDF.'), h('div', { class: 'home-tools' }, tabs, ftypes, search)],
       body: h('div', null, bulk, h('div', { id: 'list', class: 'list-grid', style: 'margin-top:12px' })),
       footer: [btn('New visit report', 'primary', newReport)],
@@ -2326,7 +2338,8 @@
     const nav = ++S.nav;
     const hash = location.hash.replace(/^#/, '') || '/';
     NAV.dir = navDir(hash);
-    if (!ID.name) { S.screen = 'name'; showNameScreen(route); return; }
+    const role = LS.get('avris.role');
+    if (!ID.name || !role || (role === 'master' && !isAdmin())) { showLogin(route); return; }
     if (!S.meta) {
       showLoading();
       try { S.meta = (await api('GET', '/api/meta')).meta; } catch (e) {
