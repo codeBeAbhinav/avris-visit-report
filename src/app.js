@@ -1586,7 +1586,7 @@
     return [
       h('div', { class: 'typebadge' }, h('span', { class: 'tl' }, 'REPORT TYPE'), h('b', null, typeShort(R.report_type))),
       F('report_no', 'REPORT NO. *', { ph: (S.meta.prefixes || {})[R.report_type] + '001/26-27', readonly: !!S.meta.cloud }),
-      S.meta.cloud ? h('p', { class: 'hint', style: 'margin:-6px 0 0' }, 'The number comes when you generate the report. Until then it shows ---.') : null,
+      S.meta.cloud ? h('p', { class: 'hint', style: 'margin:6px 0 0' }, 'The number comes when you generate the report. Until then it shows ---.') : null,
       F('customer', 'CUSTOMER NAME *', { ph: 'Customer or site name', spell: true }),
       cols(DF('visit_date', 'DATE OF VISIT *', { onChange: check }), DF('report_date', 'REPORT DATE *', { onChange: check })),
       warn,
@@ -2466,7 +2466,7 @@
         if (x.contact) setField('cust_mobile', x.contact.trim()); if (x.email) setField('cust_email', x.email.trim().toLowerCase());
         renderStep(true);
       } }, x.name.trim()))) : null;
-    const mobileHint = h('p', { class: 'hint', style: 'margin:-6px 0 0' });
+    const mobileHint = h('p', { class: 'hint', style: 'margin:6px 0 0' });
     const paintMobile = () => {
       const d = String(R.cust_mobile || '').replace(/\D/g, '').replace(/^91(?=\d{10}$)/, '').replace(/^0(?=\d{10}$)/, '');
       mobileHint.textContent = !R.cust_mobile ? 'The approval message goes to this number on WhatsApp.' : /^[6-9]\d{9}$/.test(d) ? `WhatsApp: +91 ${d.slice(0, 5)} ${d.slice(5)}` : 'Type a 10-digit mobile number.';
@@ -2485,7 +2485,7 @@
       F('cust_designation', 'DESIGNATION * (TYPE IT IN)', { ph: 'e.g. Facility manager', cap: 'words' }),
       F('cust_mobile', 'MOBILE NUMBER (WHATSAPP) *', { ph: '+91 98765 43210', type: 'tel', inputmode: 'tel', onInput: paintMobile }), mobileHint,
       F('cust_email', 'EMAIL *', { ph: 'name@company.com', type: 'email', inputmode: 'email' }),
-      h('p', { class: 'hint', style: 'margin:-6px 0 0' }, `The report is emailed here, with ${S.meta.cc_email} always in Cc.`),
+      h('p', { class: 'hint', style: 'margin:6px 0 0' }, `The report is emailed here, with ${S.meta.cc_email} always in Cc.`),
       group(`${role().toUpperCase()} SIGNATURE *`, csig)));
     const exports = h('div', { class: 'row' }, ['pdf', 'docx', 'csv', 'zip'].map((k) => btn({ pdf: 'PDF', docx: 'Word', csv: 'CSV', zip: 'All files' }[k], '', () => download(`/api/reports/${R.id}/export/${k}`, k.toUpperCase()), { small: true })));
     return [warn, h('div', { class: 'only-narrow' }, reportOverview({ dark: true })),

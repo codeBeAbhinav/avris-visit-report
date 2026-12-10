@@ -809,3 +809,17 @@ body.dark .isec + .isec { border-left-color: #fff; }
 .sugrow b { display: block; font-size: 15px; }
 .sugrow span { display: block; font-size: 12px; color: var(--slate); }
 .sugrow .btn { flex: none; }
+/* spacing pass (December 2026): notes never sit flush against the item above; section heads breathe */
+.stack > * + .hint, .stack > * + p.hint { margin-top: 8px !important; }
+.stack > .subhead { margin-top: 26px; }
+details.sp-rules, details.msgpeek { margin-bottom: 4px; }
+details > summary { padding: 4px 0; }
+.custcard .chips + .hint { margin-top: 8px !important; }
+.isecs + * { margin-top: 18px; }
+.startbox + .tl { margin-top: 24px !important; }
+/* two fields side by side never run off small phones; under 380 px wide they stack */
+.cols > * { min-width: 0; }
+.datein { min-width: 0; width: 100%; }
+@media (max-width: 380px) { .cols { grid-template-columns: 1fr; } }
+/* dark screens: outline buttons stay readable (white text on a clear background) */
+body.dark .chip.outline, body.dark .stepsbtn { background: transparent !important; color: #fff; border-color: #fff; }
