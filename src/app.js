@@ -898,7 +898,7 @@
         h('div', { class: 'rolebar' }, h('span', { class: 'rolechip emp' }, 'EMPLOYEE'), h('span', { class: 'hint', style: 'margin:0' }, `Master login: ${MASTER_NAME} only.`))],
       body: h('div', { class: 'stack' },
         group('WHAT YOU CAN DO', h('div', { class: 'stack' }, accessList(ACCESS_EMP, 'yes'),
-          h('div', { class: 'row', style: 'flex-wrap:wrap' }, btn('New report', 'primary', () => { location.hash = '#/'; setTimeout(newReport, 300); }, { small: true }),
+          h('div', { class: 'row', style: 'flex-wrap:wrap' }, btn('Start a report', 'primary', newReport, { small: true }),
             btn('Reports in progress', '', () => { S.tab = 'drafts'; S.ftype = ''; location.hash = '#/'; }, { small: true }),
             btn('Completed reports', '', () => { S.tab = 'sent'; S.ftype = ''; location.hash = '#/'; }, { small: true })))),
         group(`NEEDS ${MASTER_NAME.toUpperCase()} (MASTER LOGIN)`, h('div', { class: 'stack' }, accessList(ACCESS_MASTER, 'no'),
@@ -1041,11 +1041,11 @@
       btn('All reports (CSV)', '', () => download('/api/export/all.csv?tab=sent', 'CSV'), { small: true }),
       btn('All PDFs (ZIP)', '', () => download('/api/export/all.zip?tab=sent', 'PDFs'), { small: true })) : null;
     screen({
-      header: [h('div', { class: 'row between' }, tag(['AVRIS', true], ['Visit report', false]),
+      header: [h('div', { class: 'row between' }, tag(['AVRIS', true], ['Reports', false]),
         h('button', { type: 'button', class: 'chip outline tiny profchip', 'aria-label': 'Profile and access', onclick: () => { location.hash = isAdmin() ? '#/admin' : '#/me'; } }, isAdmin() ? '★ ' + MASTER_NAME + ' · MASTER' : (ID.name || 'Employee') + ' · EMPLOYEE')),
-      ...title('AVRIS reports', 'Three kinds of report: pre-installation, installation and post-installation. Everything saves automatically on this device.'), testPill(), h('div', { class: 'home-tools' }, tabs, ftypes, search)],
+      ...title('AVRIS reports', 'Tap a report to start it. Everything saves on this device as you type.'), testPill(), startCards(),
+      h('span', { class: 'tl', style: 'display:block;margin-top:22px' }, 'YOUR REPORTS'), h('div', { class: 'home-tools' }, tabs, ftypes, search)],
       body: h('div', null, bulk, h('div', { id: 'list', class: 'list-grid', style: 'margin-top:12px' })),
-      footer: [btn('New report', 'primary', newReport)],
       size: 'full',
     });
     renderList();
@@ -1060,7 +1060,7 @@
     if (!S.list) { box.replaceChildren(h('p', { class: 'empty spin' }, 'Loading…')); return; }
     const list = S.ftype ? S.list.filter((r) => (r.report_type || 'Pre-installation') === S.ftype) : S.list;
     if (!list.length) {
-      box.replaceChildren(h('p', { class: 'empty' }, S.q || S.ftype ? 'No reports match.' : ({ drafts: 'No reports in progress. Tap New report to start a pre-installation, installation or post-installation report.', sent: 'No reports have been sent yet.', trash: 'The trash is empty.' })[S.tab]));
+      box.replaceChildren(h('p', { class: 'empty' }, S.q || S.ftype ? 'No reports match.' : ({ drafts: 'No reports in progress. Tap one of the three reports above to start.', sent: 'No reports have been sent yet.', trash: 'The trash is empty.' })[S.tab]));
       return;
     }
     box.replaceChildren(...list.map(reportCard));
@@ -1084,20 +1084,31 @@
           sent && !isAdmin() ? null : dangerChip('Delete', () => deleteReport(r))]);
     return h('div', { class: 'card item' }, main, tools);
   }
-  async function newReport() {
-    const type = await modal({
-      title: 'Which report?', icon: 'q',
-      body: h('div', { class: 'stack' },
-        h('p', null, 'Pick one. You cannot change it later.'),
-        h('div', { class: 'typepick three' },
-          h('div', { class: 'tp' }, h('span', { class: 'tpn' }, '1'), h('b', null, 'Pre-installation'), h('span', null, 'Site visit before the plant: waste, space, plant size.')),
-          h('div', { class: 'tp' }, h('span', { class: 'tpn' }, '2'), h('b', null, 'Installation'), h('span', null, 'The day the plant goes in: form AVRIS/INST/R01, checklist rows 10 to 28 with photo proof, stickers.')),
-          h('div', { class: 'tp' }, h('span', { class: 'tpn' }, '3'), h('b', null, 'Post-installation'), h('span', null, 'Visit after the plant is in: hour metre, plant checks, action taken.')))),
-      actions: [{ label: 'Pre-installation', kind: 'primary', value: 'Pre-installation' }, { label: 'Installation', kind: 'primary', value: INST }, { label: 'Post-installation', kind: 'primary', value: POST }],
-    });
-    if (!type) return;
+  // The three report types, started with one tap from Home
+  const NEW_TYPES = [
+    ['Pre-installation', 'Pre-installation', 'Before the plant', 'Site visit: waste, space and plant size.'],
+    [INST, 'Installation', 'Installation day', 'Checklist with photos, stickers and handover.'],
+    [POST, 'Post-installation', 'After the plant', 'Service visit: hour metre, checks and action.'],
+  ];
+  function startCards() {
+    return h('section', { class: 'startbox', id: 'start', 'aria-label': 'Start a new report' },
+      h('span', { class: 'tl' }, 'START A NEW REPORT'),
+      h('div', { class: 'startgrid' }, NEW_TYPES.map(([type, name, when, what], i) => h('button', { type: 'button', class: 'startcard', 'data-type': type, onclick: () => createReport(type) },
+        h('span', { class: 'sc-n' }, String(i + 1)),
+        h('span', { class: 'sc-t' }, h('small', null, when.toUpperCase()), h('b', null, name), h('span', null, what)),
+        h('span', { class: 'sc-go', 'aria-hidden': 'true' }, '+')))));
+  }
+  async function createReport(type) {
+    if (S.creating) return;
+    S.creating = true;
     try { const { report } = await api('POST', '/api/reports', { report_type: type }); location.hash = `#/r/${report.id}/1`; }
     catch (e) { toast(e.message, 'err'); }
+    finally { S.creating = false; }
+  }
+  // Older entry points (profile, empty list): go to Home, where the three cards are
+  function newReport() {
+    const go = () => { const el = document.getElementById('start'); if (el) el.scrollIntoView({ behavior: REDUCED() ? 'auto' : 'smooth', block: 'start' }); };
+    if (S.screen === 'home') go(); else { location.hash = '#/'; setTimeout(go, 400); }
   }
   async function deleteReport(r) {
     if (!(await ask('Move to trash?', `The report for ${r.customer || 'this visit'} moves to the Trash tab. You can restore it from there.`, 'Move to trash', 'danger'))) return;
