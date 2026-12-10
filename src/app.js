@@ -859,21 +859,21 @@
     ['Send the report', 'WhatsApp and email to the customer, with the AVRIS service address in Cc.'],
     ['Download files', 'PDF, Word, CSV or all files, from the report preview.'],
     ['Back up and restore', 'Every report and photo on this device.'],
+    ['Use test data, while Bharath V allows it', 'Tap Test data On or Off on Home. Fill buttons then fill practice reports.'],
   ];
   const ACCESS_MASTER = [
     ['Reopen or delete a completed report', 'Employees cannot change a report once it is generated.'],
-    ['Turn testing on or off', 'For every device at once. Employees then see or lose the test buttons.'],
+    ['Allow or block test data for employees', 'Employees then see, or lose, the Test data switch and the Fill buttons.'],
     ['The register and Drive folder', 'Every report in the spreadsheet, with PDF and folder links.'],
     ['Extra report email addresses', 'Added to Sent to on reports sent from the master device.'],
   ];
   const accessList = (rows, cls) => h('ul', { class: 'acl ' + (cls || '') }, rows.map(([a, b]) => h('li', null, h('b', null, a), h('span', null, b))));
   function testStatusLine() {
-    let info = {}; try { info = JSON.parse(LS.get('avris.test.all.info') || '{}'); } catch { info = {}; }
-    const on = testOn();
-    return h('div', { class: 'notice ' + (on ? 'ok' : ''), style: 'margin:0' },
-      h('b', null, on ? 'Testing is ON.' : 'Testing is OFF.'),
-      h('div', { style: 'margin-top:4px;font-weight:400' }, on ? 'Every step shows a TESTING bar with Fill buttons. Use only test customers.' : 'No test buttons. Reports are filled in by hand.'),
-      h('div', { class: 'hint', style: 'margin:4px 0 0' }, `Set by ${MASTER_NAME} for every device${info.at ? `, last changed ${info.at}` : ''}.`));
+    if (!canTest()) return h('div', { class: 'notice', style: 'margin:0' }, h('b', null, 'Test data is not allowed for employees.'),
+      h('div', { style: 'margin-top:4px;font-weight:400' }, `${MASTER_NAME} has turned it off. Fill reports in by hand, or ask ${MASTER_NAME} to allow it.`));
+    return h('div', { class: 'stack' },
+      h('div', { class: 'row between', style: 'flex-wrap:nowrap' }, h('div', null, h('b', null, testOn() ? 'Test data is ON on this device.' : 'Test data is OFF on this device.'),
+        h('p', { class: 'hint', style: 'margin:4px 0 0' }, 'When it is on, every step shows Fill this step, Fill whole section and Fill whole report. They fill empty fields only. Use test data only for practice reports, never for a real customer.')), testToggle()));
   }
   function myReportsGroup() {
     const box = h('div', { class: 'stack' }, h('p', { class: 'empty spin' }, 'Counting…'));
@@ -903,7 +903,7 @@
             btn('Completed reports', '', () => { S.tab = 'sent'; S.ftype = ''; location.hash = '#/'; }, { small: true })))),
         group(`NEEDS ${MASTER_NAME.toUpperCase()} (MASTER LOGIN)`, h('div', { class: 'stack' }, accessList(ACCESS_MASTER, 'no'),
           h('p', { class: 'hint', style: 'margin:0' }, `Need one of these? Ask ${MASTER_NAME}. To sign in as ${MASTER_NAME} on this device, sign out first.`))),
-        group('TESTING', h('div', { id: 'teststate' }, testStatusLine())),
+        group('TEST DATA', h('div', { id: 'teststate' }, testStatusLine())),
         group('YOUR REPORTS ON THIS DEVICE', myReportsGroup()),
         ...employeePane()),
       footer: [btn('Home', 'primary', goHome)],
@@ -967,31 +967,37 @@
   }
   function testGroup() {
     let mob = LS.get('avris.test.all.mobile') || '', em = LS.get('avris.test.all.email') || '';
-    const status = h('div', null, testStatusLine());
-    const save = async (on) => {
+    const allowed = () => LS.get('avris.test.allowed') !== '0';
+    const save = async (allow) => {
       const d = mob.replace(/\D/g, '').replace(/^91(?=\d{10}$)/, '');
       if (mob.trim() && !/^[6-9]\d{9}$/.test(d)) { toast('The test mobile must be a 10-digit number.', 'err'); return; }
       if (em.trim() && !/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(em.trim())) { toast(`"${em}" is not an email address.`, 'err'); return; }
       try {
-        const r = await adminCall('set_test', { on, mobile: mob.trim() ? d : '', email: em.trim().toLowerCase() });
-        applyTestState(r.test); status.replaceChildren(testStatusLine()); paint();
-        toast(on ? 'Testing is on for every device' : 'Testing is off for every device', 'ok');
+        const r = await adminCall('set_test', { on: allow, mobile: mob.trim() ? d : '', email: em.trim().toLowerCase() });
+        applyTestState(r.test); paint();
+        toast(allow ? 'Employees can use test data' : 'Test data is blocked for employees', 'ok');
       } catch (e) {
-        toast(/unknown request/i.test(e.message) || /older version/i.test(e.message) ? 'The Google script needs its December update (cloud/SETUP.md, step 8) before testing can be switched for everyone.' : e.message, 'err');
+        toast(/unknown request/i.test(e.message) || /older version/i.test(e.message) ? 'The Google script needs its December update (cloud/SETUP.md, step 8) before this can be changed.' : e.message, 'err');
       }
     };
-    const onoff = h('div', { class: 'chips' });
-    const paint = () => onoff.replaceChildren(...[[true, 'Testing ON for everyone'], [false, 'OFF']].map(([v, tx]) => h('button', { type: 'button', class: 'chip' + (testOn() === v ? ' on' : ''), onclick: () => save(v) }, tx)));
+    const allowRow = h('div', { class: 'roleseg' });
+    const mine = h('div');
+    const paint = () => {
+      allowRow.replaceChildren(...[[true, 'Allowed'], [false, 'Not allowed']].map(([v, tx]) => h('button', { type: 'button', class: 'seg-b' + (allowed() === v ? ' on' : ''), 'aria-pressed': String(allowed() === v), onclick: () => { if (allowed() !== v) save(v); } }, tx)));
+      mine.replaceChildren(h('div', { class: 'row between', style: 'flex-wrap:nowrap' }, h('b', null, testOn() ? 'Test data is ON on this device.' : 'Test data is OFF on this device.'), testToggle()));
+    };
     paint();
     const mf = fieldEl('TEST MOBILE (FOR WHATSAPP)', { ph: 'Your own 10-digit number', type: 'tel', inputmode: 'tel', get: () => mob, set: (x) => { mob = x; } });
     const ef = fieldEl('TEST EMAIL', { ph: 'Your own email', type: 'email', inputmode: 'email', get: () => em, set: (x) => { em = x; } });
     return h('div', { class: 'stack' },
-      status,
-      h('p', { class: 'hint' }, 'One switch for every device. When it is on, every step shows a TESTING bar (Fill this step, Fill whole section, Fill whole report) for employees and for you. Devices pick up the change the next time they open the tool or the home screen. Test buttons fill empty fields only; the preview is still required. Turn it off before real use.'),
-      onoff,
-      h('p', { class: 'hint' }, 'Test contacts, used only when a test report has no customer contact yet, so test messages reach you. They are shared with every device along with the switch.'),
+      h('span', { class: 'tl' }, 'CAN EMPLOYEES USE TEST DATA?'),
+      allowRow,
+      h('p', { class: 'hint', style: 'margin:0' }, 'Allowed: every employee sees a Test data On / Off switch on Home and in their profile, and can fill reports with test data. Not allowed: employees see no test buttons at all. The change reaches every device the next time it opens the tool or the home screen.'),
+      h('span', { class: 'tl', style: 'margin-top:8px' }, 'YOUR OWN DEVICE'),
+      mine,
+      h('p', { class: 'hint', style: 'margin:0' }, 'Test contacts: used only when a test report has no customer contact yet, so test messages reach you. Shared with every device.'),
       mf.el, ef.el,
-      btn('Save test contacts', '', () => save(testOn())));
+      btn('Save test contacts', '', () => save(allowed())));
   }
   function showAdmin() {
     if (!isAdmin()) { location.replace('#/'); return; }
@@ -1006,7 +1012,7 @@
         group('ACCESS AT A GLANCE', h('div', { class: 'acgrid' },
           h('div', null, h('span', { class: 'tl' }, 'EMPLOYEES AND YOU'), accessList(ACCESS_EMP, 'yes')),
           h('div', null, h('span', { class: 'tl' }, 'ONLY YOU (MASTER)'), accessList(ACCESS_MASTER, 'no')))),
-        group('TESTING (FOR EVERY DEVICE)', testGroup()),
+        group('TEST DATA', testGroup()),
         group('ALL REPORTS IN THE REGISTER (SPREADSHEET)', registerGroup()),
         group('EDITING REPORTS', h('div', { class: 'stack' },
           h('p', { class: 'hint', style: 'margin:0' }, 'While you are in the master login, completed reports on this device show Reopen to edit, and can be moved to the trash. Employees can only fill in and generate.'),
@@ -1053,7 +1059,15 @@
     startPolling('home');
     refreshTestState(true).then(() => { const b = $('#testpill'); if (b) b.replaceWith(testPill()); });
   }
-  const testPill = () => (testOn() ? h('div', { id: 'testpill', class: 'notice', style: 'margin:8px 0 0;font-size:12px' }, `TESTING IS ON (set by ${MASTER_NAME}). Test buttons show on every step.`) : h('i', { id: 'testpill', class: 'hidden' }));
+  function testToggle() {
+    const on = testOn();
+    return h('div', { class: 'testtoggle', role: 'group', 'aria-label': 'Test data' },
+      h('button', { type: 'button', class: 'seg-b' + (on ? ' on' : ''), 'aria-pressed': String(on), onclick: () => { if (!on) setMyTest(true); } }, 'On'),
+      h('button', { type: 'button', class: 'seg-b' + (!on ? ' on' : ''), 'aria-pressed': String(!on), onclick: () => { if (on) setMyTest(false); } }, 'Off'));
+  }
+  const testPill = () => (canTest() ? h('div', { id: 'testpill', class: 'testpill' + (testOn() ? ' is-on' : '') },
+    h('div', { class: 'grow' }, h('b', null, 'TEST DATA'), h('span', null, testOn() ? 'On: every step has Fill buttons that fill in test data.' : 'Off: fill reports in by hand.')),
+    testToggle()) : h('i', { id: 'testpill', class: 'hidden' }));
   function renderList() {
     const box = $('#list');
     if (!box) return;
@@ -1448,13 +1462,13 @@
     const [stepTitle, hint, key] = STEPS()[n];
     const prog = h('div', { class: 'progress', 'aria-hidden': 'true' }, STEPS().map((_, i) => h('i', { class: i <= n ? 'on' : '' })));
     const inst = isInstR();
-    const where = inst ? (instSec(n) === 1 ? `Section 1 of 3 · step ${n + 1} of 3` : `Section ${instSec(n)} of 3`) : `Step ${n + 1} of ${STEPS().length}`;
+    const where = `Step ${n + 1} of ${STEPS().length}`;   // the same header for all three report types
     const header = [
       h('div', { class: 'row between' }, tag([typeShort(R.report_type), true], [where, false]),
         h('div', { class: 'row', style: 'gap:8px' }, h('span', { id: 'saved', class: 'muted', style: 'font-size:11px' }, 'Saved'),
-          h('button', { type: 'button', class: 'chip outline tiny stepsbtn', 'aria-haspopup': 'dialog', onclick: openStepsMenu }, '☰ Steps')), inst ? null : prog),
-      inst ? instTabs(n) : null,
+          h('button', { type: 'button', class: 'chip outline tiny stepsbtn', 'aria-haspopup': 'dialog', onclick: openStepsMenu }, '☰ Steps')), prog),
       ...title(stepTitle, hint),
+      inst ? instTabs(n) : null,
       h('div', { id: 'presence', class: 'presence' }),
     ];
     S.onExamples = null;
@@ -1520,7 +1534,6 @@
       isInstR() ? installersField() : DF('prev_visit', 'PREVIOUS VISIT (IF ANY)', { clear: true }),
       F('address', 'ADDRESS *', { ph: 'Street, area, city', multi: true, spell: true }),
       isInstR() ? F('site_code', "CUSTOMER'S SITE CODE (ONLY IF THEY HAVE ONE)", { ph: 'For example BG065', cap: 'upper' }) : null,
-      isInstR() ? h('div', { class: 'notice', style: 'margin:0' }, 'Section 1 of 3: CHUGG details. Fill in these three pages. The checklist opens after that.') : null,
     ];
   }
   function step2() {
@@ -1825,14 +1838,24 @@
   // Shown while testing is on (Settings, Testing). Sample customers start with "TEST" so they are easy to spot.
   // The testing switch is set by Bharath V (master login) and kept in the Google script, so it applies to every device:
   // employees see the test buttons exactly when the master has turned testing on. Each device keeps the last known state.
-  const testOn = () => LS.get('avris.testmode.all') === '1';
+  // canTest: Bharath V always; employees only while he allows it (kept in the Google script, default allowed).
+  // testOn: test data is switched on for this device (each person taps On or Off; it starts on).
+  const canTest = () => isAdmin() || LS.get('avris.test.allowed') !== '0';
+  const testOn = () => canTest() && LS.get('avris.testmode.me') !== '0';
+  function setMyTest(on) {
+    LS.set('avris.testmode.me', on ? '1' : '0');
+    toast(on ? 'Test data is on. Fill buttons show on every step.' : 'Test data is off on this device.', 'ok');
+    const pill = $('#testpill'); if (pill) pill.replaceWith(testPill());
+    const st = $('#teststate'); if (st) st.replaceChildren(testStatusLine());
+    if (S.screen === 'step' && R) renderStep(true);
+  }
   // No made-up contacts: tests use the test number and email set in the master login (shared), or your own.
   const testMobile = () => LS.get('avris.test.mobile') || LS.get('avris.test.all.mobile') || '';
   const testEmail = () => LS.get('avris.test.email') || LS.get('avris.test.all.email') || '';
   function applyTestState(st) {
     if (!st) return;
     const was = testOn();
-    LS.set('avris.testmode.all', st.on ? '1' : '0');
+    LS.set('avris.test.allowed', st.on ? '1' : '0');
     LS.set('avris.test.all.mobile', st.mobile || ''); LS.set('avris.test.all.email', st.email || '');
     LS.set('avris.test.all.info', JSON.stringify({ by: st.by || '', at: st.at || '' }));
     if (was !== testOn() && S.screen === 'step' && R) renderStep(true);
@@ -2000,7 +2023,7 @@
         isInstR() && instSec(S.step) === 1 ? h('button', { type: 'button', class: 'chip', onclick: () => runTest(async () => { for (const k of ['basics', 'iplant', 'people']) await testFill(k); }, () => { renderStep(true); toast('Section 1 filled with test data', 'ok'); }) }, 'Fill whole section') : null,
         h('button', { type: 'button', class: 'chip', onclick: () => runTest(async () => { for (const [, , k] of STEPS()) await testFill(k); },
           () => { if (last) renderStep(true); else location.hash = `#/r/${R.id}/${LAST() + 1}`; toast('Whole report filled. Now preview it.', 'ok'); }) }, 'Fill whole report'),
-        h('span', { class: 'hint', style: 'margin:0' }, 'Fills empty fields only. The preview is still required. Testing is switched on by ' + MASTER_NAME + ' for everyone.')));
+        h('span', { class: 'hint', style: 'margin:0' }, 'Fills empty fields only. The preview is still required. Turn test data off on Home or in your profile.')));
   }
 
   // ---------------------------------------------------------------- post-installation steps

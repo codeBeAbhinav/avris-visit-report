@@ -359,7 +359,8 @@ function opAdmin_(req) {
 /** The testing switch, shared by every device. Employees read it with ping; only the master login can change it. */
 function testState_() {
   const p = PropertiesService.getScriptProperties();
-  return { on: p.getProperty('TEST_MODE') === '1', mobile: p.getProperty('TEST_MOBILE') || '', email: p.getProperty('TEST_EMAIL') || '',
+  return { on: p.getProperty('TEST_MODE') !== '0', mobile:   // on = employees may use test data (allowed until the master blocks it)
+    p.getProperty('TEST_MOBILE') || '', email: p.getProperty('TEST_EMAIL') || '',
     by: p.getProperty('TEST_BY') || '', at: p.getProperty('TEST_AT') || '' };
 }
 function opSetTest_(req) {

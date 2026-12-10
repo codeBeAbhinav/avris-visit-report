@@ -90,4 +90,4 @@ What changes:
 
 What changes:
 - Installation reports are numbered `Avris/CHUGG/I.R/001/26-27`, with their own counter. Their Drive folders start with `IR`. Until the script is updated, installation reports can be filled in and previewed but not generated.
-- The testing switch is kept in the script. When Bharath V turns testing on or off, every device (employees too) shows or hides the test buttons the next time it opens the tool or the home screen.
+- Test data for employees is allowed or blocked in the script. When Bharath V changes it in the master tools, every device follows the next time it opens the tool or the home screen. Until he blocks it, employees may use test data.

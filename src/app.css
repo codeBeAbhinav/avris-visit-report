@@ -793,3 +793,12 @@ body.dark .isec + .isec { border-left-color: #fff; }
 }
 .isecs { margin-bottom: 4px; }
 .screen > header > h1 { margin-top: 18px; }
+/* test data switch */
+.testpill { display: flex; gap: 12px; align-items: center; border: 2px dashed var(--ink); background: var(--card); padding: 10px 12px; margin-top: 10px; }
+.testpill.is-on { background: #fff8d6; }
+.testpill b { display: block; font-size: 11px; letter-spacing: .08em; }
+.testpill span { display: block; font-size: 13px; color: var(--slate); margin-top: 2px; }
+.testtoggle { flex: none; display: flex; border: 2px solid var(--ink); background: var(--card); }
+.testtoggle .seg-b + .seg-b { border-left: 2px solid var(--ink); }
+/* installation: the section tabs sit under the step title, like a second line of the header */
+.screen > header .isecs { margin-top: 14px; }
