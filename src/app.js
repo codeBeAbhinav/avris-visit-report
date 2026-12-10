@@ -1454,7 +1454,6 @@
         h('div', { class: 'row', style: 'gap:8px' }, h('span', { id: 'saved', class: 'muted', style: 'font-size:11px' }, 'Saved'),
           h('button', { type: 'button', class: 'chip outline tiny stepsbtn', 'aria-haspopup': 'dialog', onclick: openStepsMenu }, '☰ Steps')), inst ? null : prog),
       inst ? instTabs(n) : null,
-      inst && instSec(n) === 1 ? h('div', { class: 'progress', 'aria-hidden': 'true' }, [0, 1, 2].map((i) => h('i', { class: i <= n ? 'on' : '' }))) : null,
       ...title(stepTitle, hint),
       h('div', { id: 'presence', class: 'presence' }),
     ];

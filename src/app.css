@@ -791,3 +791,5 @@ body.dark .isec + .isec { border-left-color: #fff; }
   .sc-t span { display: none; }
   .sc-go { width: 32px; height: 32px; font-size: 22px; }
 }
+.isecs { margin-bottom: 4px; }
+.screen > header > h1 { margin-top: 18px; }
