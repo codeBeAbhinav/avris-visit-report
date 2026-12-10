@@ -96,6 +96,8 @@ function doPost(e) {
       case 'admin': return json_(opAdmin_(req));
       case 'admin_list': return json_(opAdminList_(req));
       case 'set_test': return json_(opSetTest_(req));
+      case 'suggest_name': return json_(opSuggestName_(req));
+      case 'names': return json_(opNames_(req));
       default: throw new Error('Unknown request.');
     }
   } catch (err) {
@@ -112,7 +114,7 @@ function opPing_() {
     try { mail = 'ok, ' + MailApp.getRemainingDailyQuota() + ' left today'; } catch (e) { mail = 'no permission: ' + e.message; }
     const hs = hourSheet_(s);
     return { ok: true, protocol: PROTOCOL, folder_url: s.root.getUrl(), sheet_url: s.ss.getUrl(), fy: fy, last_issued: lastSeq_(s, fy, PREFIX),
-      last_issued_post: lastSeq_(s, fy, PREFIX_PI), last_issued_inst: lastSeq_(s, fy, PREFIX_IR), test: testState_(), hour_sheet_url: s.ss.getUrl() + '#gid=' + hs.getSheetId(),
+      last_issued_post: lastSeq_(s, fy, PREFIX_PI), last_issued_inst: lastSeq_(s, fy, PREFIX_IR), test: testState_(), installers: namesGet_('INSTALLERS', DEFAULT_INSTALLERS), hour_sheet_url: s.ss.getUrl() + '#gid=' + hs.getSheetId(),
       email_domains: ALLOW_ANY_RECIPIENT ? [] : EMAIL_DOMAINS, email: mail };
   });
 }
@@ -356,6 +358,43 @@ function opAdmin_(req) {
   const s = ensure_();
   return { ok: true, sheet_url: s.ss.getUrl(), folder_url: s.root.getUrl(), hour_sheet_url: s.ss.getUrl() + '#gid=' + hourSheet_(s).getSheetId() };
 }
+/** Installer names: the tap buttons every device shows on the installation report. Names typed on a device
+ *  arrive as suggestions; only the master login turns a suggestion into a button. */
+const DEFAULT_INSTALLERS = ['Deepak Marimuthu', 'Deepak Kumar T', 'Gonesh', 'Devendran', 'Nor Bahadur'];
+function namesGet_(key, dflt) {
+  const v = PropertiesService.getScriptProperties().getProperty(key);
+  if (!v) return dflt ? dflt.slice() : [];
+  try { return JSON.parse(v); } catch (e) { return dflt ? dflt.slice() : []; }
+}
+function namesSet_(key, list) { PropertiesService.getScriptProperties().setProperty(key, JSON.stringify(list)); }
+const nameKey_ = function (s) { return String(s || '').trim().replace(/\s+/g, ' ').toLowerCase(); };
+function opSuggestName_(req) {
+  const name = clean_(req.name, 60);
+  if (!name) throw new Error('No name.');
+  return withLock_(function () {
+    const have = namesGet_('INSTALLERS', DEFAULT_INSTALLERS).map(nameKey_);
+    const sug = namesGet_('NAME_SUGGESTIONS');
+    if (have.indexOf(nameKey_(name)) < 0 && !sug.some(function (x) { return nameKey_(x.name) === nameKey_(name); })) {
+      sug.push({ name: name, by: clean_(req.by, 60), at: stamp_(new Date()) });
+      namesSet_('NAME_SUGGESTIONS', sug.slice(-200));
+    }
+    return { ok: true };
+  });
+}
+/** Master only: list names and suggestions, add a button, remove one, or dismiss a suggestion. */
+function opNames_(req) {
+  adminOk_(req);
+  return withLock_(function () {
+    let list = namesGet_('INSTALLERS', DEFAULT_INSTALLERS), sug = namesGet_('NAME_SUGGESTIONS');
+    const drop = function (n) { sug = sug.filter(function (x) { return nameKey_(x.name) !== nameKey_(n); }); };
+    if (req.add) { const n = clean_(req.add, 60); if (n && list.map(nameKey_).indexOf(nameKey_(n)) < 0) list.push(n); drop(n); }
+    if (req.remove) list = list.filter(function (x) { return nameKey_(x) !== nameKey_(req.remove); });
+    if (req.dismiss) drop(req.dismiss);
+    if (req.add || req.remove || req.dismiss) { namesSet_('INSTALLERS', list); namesSet_('NAME_SUGGESTIONS', sug); }
+    return { ok: true, installers: list, suggestions: sug };
+  });
+}
+
 /** The testing switch, shared by every device. Employees read it with ping; only the master login can change it. */
 function testState_() {
   const p = PropertiesService.getScriptProperties();

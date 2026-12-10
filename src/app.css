@@ -802,3 +802,10 @@ body.dark .isec + .isec { border-left-color: #fff; }
 .testtoggle .seg-b + .seg-b { border-left: 2px solid var(--ink); }
 /* installation: the section tabs sit under the step title, like a second line of the header */
 .screen > header .isecs { margin-top: 14px; }
+/* master: installer names */
+.namechip { display: inline-flex; align-items: center; gap: 6px; padding-right: 4px; }
+.namex { border: 0; background: transparent; font-size: 16px; font-weight: 700; line-height: 1; padding: 0 4px; cursor: pointer; color: var(--ink); }
+.sugrow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; border: 2px solid var(--ink); background: var(--card); color: var(--ink); padding: 10px 12px; }
+.sugrow b { display: block; font-size: 15px; }
+.sugrow span { display: block; font-size: 12px; color: var(--slate); }
+.sugrow .btn { flex: none; }

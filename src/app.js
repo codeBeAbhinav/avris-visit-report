@@ -866,6 +866,7 @@
     ['Allow or block test data for employees', 'Employees then see, or lose, the Test data switch and the Fill buttons.'],
     ['The register and Drive folder', 'Every report in the spreadsheet, with PDF and folder links.'],
     ['Extra report email addresses', 'Added to Sent to on reports sent from the master device.'],
+    ['Installer name buttons', 'Turn names typed by the team into buttons for everyone, or remove them.'],
   ];
   const accessList = (rows, cls) => h('ul', { class: 'acl ' + (cls || '') }, rows.map(([a, b]) => h('li', null, h('b', null, a), h('span', null, b))));
   function testStatusLine() {
@@ -999,6 +1000,32 @@
       mf.el, ef.el,
       btn('Save test contacts', '', () => save(allowed())));
   }
+  function namesGroup() {
+    const box = h('div', { class: 'stack' }, h('p', { class: 'empty spin' }, 'Loading names…'));
+    const paint = (r) => {
+      LS.set('avris.installers.shared', JSON.stringify(r.installers || []));
+      let typed = '';
+      const f = fieldEl('ADD A NAME YOURSELF', { ph: 'Full name', cap: 'words', get: () => typed, set: (v) => { typed = v; } });
+      const sug = r.suggestions || [];
+      box.replaceChildren(
+        h('span', { class: 'tl' }, `BUTTONS EVERYONE SEES (${(r.installers || []).length})`),
+        h('div', { class: 'chips' }, (r.installers || []).map((n) => h('span', { class: 'chip namechip' }, n,
+          h('button', { type: 'button', class: 'namex', 'aria-label': `Remove ${n}`, onclick: async () => { if (await ask(`Remove ${n}?`, 'The button goes from the installation report on every device. Reports already made keep the name.', 'Remove', 'danger')) run({ remove: n }); } }, '×')))),
+        h('span', { class: 'tl', style: 'margin-top:8px' }, sug.length ? `NEW NAMES TYPED BY THE TEAM (${sug.length})` : 'NEW NAMES TYPED BY THE TEAM'),
+        sug.length ? h('div', { class: 'stack' }, sug.map((x) => h('div', { class: 'sugrow' },
+          h('div', { class: 'grow' }, h('b', null, x.name), h('span', null, [x.by ? `Typed by ${x.by}` : '', x.at].filter(Boolean).join(', '))),
+          btn('Add as button', 'primary', () => run({ add: x.name }), { small: true }), btn('Dismiss', '', () => run({ dismiss: x.name }), { small: true }))))
+          : h('p', { class: 'hint', style: 'margin:0' }, 'None yet. When someone types a new installer name, it appears here for you to add as a button or dismiss.'),
+        f.el, btn('Add as button', '', () => { const v = capWords(typed.trim()); if (v) run({ add: v }); }, { small: true }));
+    };
+    const run = async (extra) => {
+      try { paint(await adminCall('names', extra)); toast('Saved for every device', 'ok'); }
+      catch (e) { toast(/unknown request/i.test(e.message || '') ? 'The Google script needs its December update (cloud/SETUP.md, step 8).' : e.message, 'err'); }
+    };
+    adminCall('names').then(paint).catch((e) => box.replaceChildren(h('div', { class: 'notice warn', style: 'margin:0' },
+      /unknown request/i.test(e.message || '') ? 'The Google script needs its December update (cloud/SETUP.md, step 8) before installer names can be managed here.' : e.message)));
+    return box;
+  }
   function showAdmin() {
     if (!isAdmin()) { location.replace('#/'); return; }
     S.screen = 'admin';
@@ -1013,6 +1040,7 @@
           h('div', null, h('span', { class: 'tl' }, 'EMPLOYEES AND YOU'), accessList(ACCESS_EMP, 'yes')),
           h('div', null, h('span', { class: 'tl' }, 'ONLY YOU (MASTER)'), accessList(ACCESS_MASTER, 'no')))),
         group('TEST DATA', testGroup()),
+        group('INSTALLER NAMES (INSTALLATION REPORT)', namesGroup()),
         group('ALL REPORTS IN THE REGISTER (SPREADSHEET)', registerGroup()),
         group('EDITING REPORTS', h('div', { class: 'stack' },
           h('p', { class: 'hint', style: 'margin:0' }, 'While you are in the master login, completed reports on this device show Reopen to edit, and can be moved to the trash. Employees can only fill in and generate.'),
@@ -1425,18 +1453,50 @@
         h('button', { type: 'button', class: 'chip outline', onclick: closeDone }, 'Close the finished ones')),
       sections];
   }
+  // Installer names: the buttons come from the Google register (set by the master login), with the built-in list
+  // as a fallback. A name typed here is kept on this device and sent to the register as a suggestion for the master.
+  const sharedNames = () => { try { const v = JSON.parse(LS.get('avris.installers.shared') || 'null'); return Array.isArray(v) && v.length ? v : (S.meta.inst_installers || []); } catch { return S.meta.inst_installers || []; } };
+  function queueName(name) {
+    let q = []; try { q = JSON.parse(LS.get('avris.names.queue') || '[]'); } catch { q = []; }
+    if (!q.includes(name)) q.push(name);
+    LS.set('avris.names.queue', JSON.stringify(q.slice(-30)));
+    flushNames();
+  }
+  async function flushNames() {
+    if (!window.AvrisCloud || !window.AvrisCloud.enabled() || S.namesBusy) return;
+    let q = []; try { q = JSON.parse(LS.get('avris.names.queue') || '[]'); } catch { q = []; }
+    if (!q.length) return;
+    S.namesBusy = true;
+    try {
+      for (const name of [...q]) {
+        try { await window.AvrisCloud.call('suggest_name', { name, by: ID.name || '' }, 20000); q = q.filter((x) => x !== name); }
+        catch (e) { if (window.AvrisCloud.isNetwork(e)) break; if (/unknown request/i.test(e.message || '')) break; q = q.filter((x) => x !== name); }
+      }
+      LS.set('avris.names.queue', JSON.stringify(q));
+    } finally { S.namesBusy = false; }
+  }
   function installersField() {
     const list = () => R.installers || [];
     let saved = []; try { saved = JSON.parse(LS.get('avris.installers') || '[]'); } catch { saved = []; }
-    const names = [...new Set([...(S.meta.inst_installers || []), ...saved, ...list()])];
+    const names = [...new Set([...sharedNames(), ...saved, ...list()])];
     const add = h('input', { type: 'text', placeholder: 'Add another name', autocapitalize: 'words', maxlength: 60, 'aria-label': 'Add an installer' });
     const put = (arr) => { setField('installers', arr); renderStep(true); };
-    const addName = () => { const v = capWords(add.value.trim()); if (!v) return; if (!list().includes(v)) { LS.set('avris.installers', JSON.stringify([...new Set([...saved, v])].slice(-30))); put([...list(), v]); } add.value = ''; };
+    const addName = () => {
+      const v = capWords(add.value.trim()); if (!v) return;
+      const known = names.some((x) => x.toLowerCase() === v.toLowerCase());
+      if (!list().includes(v)) {
+        LS.set('avris.installers', JSON.stringify([...new Set([...saved, v])].slice(-30)));
+        if (!known) { queueName(v); toast(`${v} added. The name is also sent to ${MASTER_NAME} to add as a button for everyone.`, 'ok'); }
+        put([...list(), v]);
+      }
+      add.value = '';
+    };
     add.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addName(); } });
     fieldRegs.set('installers', { el: add, sync() { /* structural */ } });
     return group('WHO INSTALLED THE PLANT? * (TAP EVERYONE WHO WAS THERE)', h('div', { class: 'stack', style: 'gap:8px' },
       h('div', { class: 'chips' }, names.map((nm) => { const on = list().includes(nm); return h('button', { type: 'button', class: 'chip' + (on ? ' on' : ''), 'aria-pressed': String(on), onclick: () => put(on ? list().filter((x) => x !== nm) : [...list(), nm]) }, nm); })),
-      h('div', { class: 'field' }, h('div', { class: 'box row', style: 'flex-wrap:nowrap;gap:0' }, add, h('button', { type: 'button', class: 'btn small fixed', style: 'border:0;border-left:2px solid var(--ink)', onclick: addName }, 'Add')))));
+      h('div', { class: 'field' }, h('div', { class: 'box row', style: 'flex-wrap:nowrap;gap:0' }, add, h('button', { type: 'button', class: 'btn small fixed', style: 'border:0;border-left:2px solid var(--ink)', onclick: addName }, 'Add'))),
+      h('p', { class: 'hint', style: 'margin:0' }, `Someone missing? Type their name and tap Add. It is saved on this device and sent to ${MASTER_NAME}, who can add it as a button for everyone.`)));
   }
   const stepIPlant = () => {
     const warn = h('div');
@@ -1865,7 +1925,12 @@
     if (!window.AvrisCloud || !window.AvrisCloud.enabled()) return;
     if (S.testChecked && !force) return;
     S.testChecked = true;
-    try { const p = await window.AvrisCloud.ping(); S.scriptProto = Number(p.protocol) || 1; if (p.test) applyTestState(p.test); } catch { /* offline: keep the last known state */ }
+    try {
+      const p = await window.AvrisCloud.ping(); S.scriptProto = Number(p.protocol) || 1;
+      if (p.test) applyTestState(p.test);
+      if (Array.isArray(p.installers)) LS.set('avris.installers.shared', JSON.stringify(p.installers));
+      flushNames();
+    } catch { /* offline: keep the last known state */ }
   }
   // The first person met with a name: the customer contact that the sign-off and messages use.
   const firstContact = () => (R.people || []).find((x) => String(x.name || '').trim()) || null;
