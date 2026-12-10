@@ -3,7 +3,7 @@
    and builds previews and files with the Python engine (worker.js). It answers the same /api/... paths
    the screens already use, so a real server can be put back later without touching the screens. */
 (() => {
-  const MAX_PHOTOS = 24, MAX_PHOTO_BYTES = 15 * 1024 * 1024, TRASH_DAYS = 60;
+  const MAX_PHOTOS = 24, MAX_PHOTOS_INST = 44, MAX_PHOTO_BYTES = 15 * 1024 * 1024, TRASH_DAYS = 60;
   const J = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { 'Content-Type': 'application/json' } });
   const E = (msg, status = 400, extra = {}) => J({ error: msg, ...extra }, status);
   const nowIso = () => new Date().toISOString().replace(/\.\d+Z$/, 'Z');
@@ -122,8 +122,10 @@
   const fyOf = (d = new Date()) => { const y = d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1; return `${String(y % 100).padStart(2, '0')}-${String((y + 1) % 100).padStart(2, '0')}`; };
   const dataOf = (rec) => JSON.stringify(rec.data);
   const photosOf = (rec) => JSON.stringify(rec.photos.map((p) => ({ file: p.file, caption: p.caption, tag: p.tag, fit: p.fit || 'fill' })));
-  const POST_TYPE = 'Post-installation';
+  const POST_TYPE = 'Post-installation', INST_TYPE = 'Installation';
   const isPost = (rec) => (rec.data || {}).report_type === POST_TYPE;
+  const isInst = (rec) => (rec.data || {}).report_type === INST_TYPE;
+  const typeOf = (rec) => (isInst(rec) ? INST_TYPE : isPost(rec) ? POST_TYPE : 'Pre-installation');
   // Fingerprint of everything that prints. The preview counts only while the report is unchanged since it was opened.
   function dataHash(rec) {
     const txt = dataOf(rec) + '|' + photosOf(rec);
@@ -166,7 +168,7 @@
     return {
       id: rec.id, status: rec.status, lead_status: rec.lead_status, version: rec.version, updated: rec.updated,
       updated_by: rec.updated_by, author: rec.author, customer: d.customer, report_no: d.report_no, visit_date: d.visit_date,
-      report_type: isPost(rec) ? POST_TYPE : 'Pre-installation', notice: rec.notice || null,
+      report_type: typeOf(rec), notice: rec.notice || null,
       notice_wa: rec.notice_wa || (rec.notice && rec.notice.via === 'whatsapp' ? rec.notice : null),
       notice_email: rec.notice_email || (rec.notice && rec.notice.via === 'email' ? rec.notice : null),
       waste_kg: d.waste_kg, size: (rec.derived || {}).size || '', missing_count: (rec.derived || {}).missing_count || 0,
@@ -271,7 +273,7 @@
       photoBytes += b.size;
       const ext = (/\.(\w+)$/.exec(p.file) || [0, 'jpg'])[1];
       const cap = (p.caption || '').trim();
-      const nm = p.tag === 'Hour metre' ? `Hour metre photo.${ext}` : `Photo ${String(i + 1).padStart(2, '0')}${cap ? ' - ' + cap.slice(0, 60) : ''}.${ext}`;
+      const nm = p.tag === 'Hour metre' ? `Hour metre photo.${ext}` : `Photo ${String(i + 1).padStart(2, '0')}${isInst(rec) && p.tag ? ' - ' + p.tag : ''}${cap ? ' - ' + cap.slice(0, 60) : ''}.${ext}`;
       add('Photos', nm, b.type || 'image/jpeg', b);
     }
     // A data file in the same format as Settings, Download backup, so a report can be restored from Drive.
@@ -472,7 +474,8 @@
 
     if (p === '/api/reports' && method === 'POST') {
       let made;
-      const type = (body && body.report_type) === POST_TYPE ? POST_TYPE : 'Pre-installation';
+      const want = body && body.report_type;
+      const type = want === POST_TYPE || want === INST_TYPE ? want : 'Pre-installation';
       const me = who === 'Someone' ? '' : who;
       if (window.AvrisCloud.enabled()) {
         // The official number is issued centrally when the report is generated, so a draft carries a placeholder.
@@ -480,7 +483,7 @@
         made.data.report_no = `${made.prefix}---/${made.fy}`;
       } else {
         const fy = fyOf();
-        const ckey = (type === POST_TYPE ? 'counter:PI:' : 'counter:') + fy;   // each type has its own series
+        const ckey = (type === POST_TYPE ? 'counter:PI:' : type === INST_TYPE ? 'counter:IR:' : 'counter:') + fy;   // each type has its own series
         const all = await allRecs();
         const used = new Set(all.map((r) => r.data.report_no));
         let n = (await getKv(ckey)) || 0;
@@ -581,8 +584,14 @@
           if (!(rec.cloud && rec.cloud.number)) {
             if (navigator.onLine === false) return E(OFFLINE, 503);
             let issued;
-            try { issued = await window.AvrisCloud.call('issue', { draft: rec.id, by: who, type: isPost(rec) ? 'post' : 'pre' }, 25000); }
+            if (isInst(rec)) {   // older scripts would hand out a pre-installation number: check first
+              let pv = 0;
+              try { pv = await window.AvrisCloud.protocol(); } catch (e) { return E(e.message, 502); }
+              if (pv < 5) return E('The Google script needs its December 2026 update before installation reports can be numbered. Bharath V: update it from cloud/Code.gs (cloud/SETUP.md, step 8), then generate again.', 409);
+            }
+            try { issued = await window.AvrisCloud.call('issue', { draft: rec.id, by: who, type: isInst(rec) ? 'inst' : isPost(rec) ? 'post' : 'pre' }, 25000); }
             catch (e) { return window.AvrisCloud.isNetwork(e) && navigator.onLine === false ? E(OFFLINE, 503) : E(e.message, 502); }
+            if (isInst(rec) && String(issued.number).indexOf('Avris/CHUGG/I.R/') !== 0) return E('The Google script gave a number that is not an installation number. Update the script (cloud/SETUP.md, step 8).', 502);
             const res = await pyJson('apply_fields', [dataOf(rec), JSON.stringify({ report_no: issued.number })]);
             rec.data = res.data;
             rec.cloud = { number: issued.number, pending: '', error: '', saved_at: '', folder_url: '', sheet_url: '', seq: 0 };
@@ -624,7 +633,8 @@
       const bad = needEditable(rec); if (bad) return bad;
       const files = body instanceof FormData ? body.getAll('photos') : [];
       if (!files.length) return E('No photos received.');
-      if (rec.photos.length + files.length > MAX_PHOTOS) return E(`A report can hold up to ${MAX_PHOTOS} photos.`);
+      const maxP = isInst(rec) ? MAX_PHOTOS_INST : MAX_PHOTOS;
+      if (rec.photos.length + files.length > maxP) return E(`A report can hold up to ${maxP} photos.`);
       const added = [];
       for (const f of files) {
         const buf = await f.arrayBuffer();
@@ -636,7 +646,9 @@
       }
       const want = body instanceof FormData ? String(body.get('tag') || '') : '';
       const meta = want ? await pyJson('meta') : null;
-      const tag = meta && meta.photo_tags.includes(want) ? want : '';
+      const tagOk = (x) => !!meta && (isInst(rec) ? meta.inst_photo_tags : meta.photo_tags).includes(x);
+      const tag = tagOk(want) ? want : '';
+      if (isInst(rec) && tag && rec.photos.filter((x) => x.tag === tag).length + added.length > meta.inst_photo_max) return E(`Up to ${meta.inst_photo_max} photos per row. Remove one first.`);
       if (tag === (meta && meta.hour_tag)) {   // one hour metre photo per report: a new one replaces the old
         for (const old of rec.photos.filter((x) => x.tag === tag)) await delPhoto(rec.id, old.file);
         rec.photos = rec.photos.filter((x) => x.tag !== tag);
@@ -658,7 +670,7 @@
         ph.caption = String((body || {}).caption ?? ph.caption).slice(0, 300);
         const tag = String((body || {}).tag ?? ph.tag);
         const meta = await pyJson('meta');
-        ph.tag = tag && meta.photo_tags.includes(tag) ? tag : '';
+        ph.tag = tag && (isInst(rec) ? meta.inst_photo_tags : meta.photo_tags).includes(tag) ? tag : '';
         const fit = String((body || {}).fit ?? ph.fit ?? 'fill');
         ph.fit = fit === 'whole' ? 'whole' : 'fill';
         await touch(rec, who);

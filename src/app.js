@@ -301,9 +301,11 @@
   const STEPS = () => (R && R.steps) || S.meta.steps;
   const LAST = () => STEPS().length - 1;
   const KEY = (n) => (STEPS()[n] || [])[2];
-  const POST = 'Post-installation';
+  const POST = 'Post-installation', INST = 'Installation';
   const isPostR = () => !!R && R.report_type === POST;
-  const typeShort = (t) => (t === POST ? 'Post-installation' : 'Pre-installation');
+  const isInstR = () => !!R && R.report_type === INST;
+  const typeShort = (t) => (t === POST ? 'Post-installation' : t === INST ? 'Installation' : 'Pre-installation');
+  const TYPE_TAG = (t) => (t === POST ? 'POST' : t === INST ? 'INSTALL' : 'PRE');
 
   // ---------------------------------------------------------------- motion, pop-ups and the report overview
   const REDUCED = () => { try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { return false; } };
@@ -481,7 +483,18 @@
       return el;
     };
     const hr = hourShow(R.hour_reading), since = R.hour_since, avg = R.hour_avg;
-    const tiles = isPostR() ? h('div', { class: 'tiles' },
+    const instDone = isInstR() ? [...(S.meta.inst_checks || []).filter(([k, n, , kind]) => !icMiss(k, n, kind).length), ...(S.meta.inst_stickers || []).filter(([k, n]) => !stMiss(k, n).length)].length : 0;
+    const instTotal = (S.meta.inst_checks || []).length + (S.meta.inst_stickers || []).length;
+    const instYes = isInstR() ? (S.meta.inst_checks || []).filter(([k, , , kind]) => (kind === 'reading' ? String(R[`ic_${k}_val`] || '').trim() : R[`ic_${k}`] === 'Yes')).length : 0;
+    const tiles = isInstR() ? h('div', { class: 'tiles' },
+      tile('PLANT', R.plant_model || '—', '', { i: 0, accent: !!R.plant_model }),
+      tile('PLANT NO', R.plant_no || '—', '', { i: 1 }),
+      tile('INSTALLED', R.install_date || '—', '', { i: 2 }),
+      tile('HARDNESS', num(R.ic_hardness_val), R.ic_hardness_val ? 'ppm' : '', { i: 3 }),
+      tile('CHECKLIST', `${instDone}/${instTotal}`, '', { i: 4, accent: true }),
+      tile('STICKERS', `${(S.meta.inst_stickers || []).filter(([k]) => R[`st_${k}`] === 'Yes').length}/4`, '', { i: 5 }),
+      tile('PEOPLE', people, '', { i: 6 }),
+      tile('PHOTOS', photos.length, '', { i: 7 })) : isPostR() ? h('div', { class: 'tiles' },
       tile('GAS', R.gas_flame || '—', '', { i: 0, accent: !!R.gas_flame }),
       tile('HOUR METRE', hr || '—', '', { i: 1, accent: true }),
       tile('SINCE LAST', since > 0 ? since : 0, since > 0 ? 'hrs' : '', { i: 2, dec: since % 1 ? 1 : 0 }),
@@ -500,15 +513,20 @@
       tile('PHOTOS', photos.length, '', { i: 7 }));
 
     const fill = h('i', { class: 'bar-fill' + (util > 100 ? ' over' : '') });
-    const gauge = h('div', { class: 'gauge' },
+    const instPct = Math.round((100 * instYes) / Math.max(1, (S.meta.inst_checks || []).length));
+    const gauge = isInstR() ? h('div', { class: 'gauge' },
+      h('div', { class: 'row between' }, h('span', { class: 'tl' }, 'INSTALLED ON THIS VISIT (ROWS 10 TO 21)'), h('b', null, `${instPct}%`)),
+      h('div', { class: 'bar' }, fill),
+      h('div', { class: 'gsub' }, instPct === 100 ? 'Every installation row was done on this visit.' : `${instYes} of ${(S.meta.inst_checks || []).length} rows done. The others are pending or not in scope.`)) : h('div', { class: 'gauge' },
       h('div', { class: 'row between' }, h('span', { class: 'tl' }, 'PLANT UTILISATION'), h('b', null, util ? `${util}%` : '—')),
       h('div', { class: 'bar' }, fill),
       h('div', { class: 'gsub' }, util ? `${kg} of ${cap} kg/day on ${size}${util > 100 ? '. Over capacity: consider a larger plant or more units.' : util < 40 ? '. Plenty of headroom.' : '.'}` : 'Fill in waste per day and the plant size to see this.'));
 
-    const tagsList = [...(isPostR() ? [] : R.issues || []).map((x) => ['issue', x]),
+    const tagsList = [...(isPostR() || isInstR() ? [] : R.issues || []).map((x) => ['issue', x]),
+      ...(isInstR() ? (S.meta.inst_checks || []).filter(([k, , , kind]) => kind !== 'reading' && R[`ic_${k}`] && R[`ic_${k}`] !== 'Yes').map(([k, n]) => ['issue', `Row ${n}: ${R[`ic_${k}_reason`] || R[`ic_${k}`]}`]) : []),
       R.cust_name ? ['', 'Approved by: ' + R.cust_name] : null,
       R.followup ? ['follow', 'Follow-up: ' + R.followup + (R.followup !== 'No' && (R.followup_when || '').trim() ? ', ' + R.followup_when.trim() : '')] : null,
-      !isPostR() && R.segregated ? ['', 'Segregated: ' + R.segregated] : null].filter(Boolean);
+      !isPostR() && !isInstR() && R.segregated ? ['', 'Segregated: ' + R.segregated] : null].filter(Boolean);
     const tagRow = tagsList.length ? h('div', { class: 'chips ov-tags' }, tagsList.map(([k, t], i) => h('span', { class: 'chip ' + (k === 'issue' ? 'issue' : k === 'follow' ? 'on' : 'plain'), style: `--i:${i}` }, t))) : null;
 
     const strip = photos.length ? h('div', { class: 'pstrip' }, photos.slice(0, 8).map((p, i) => {
@@ -521,7 +539,7 @@
     const go = () => {
       const fg = ring.querySelector('.ring-fg');
       if (fg) fg.style.strokeDashoffset = (C * (1 - pct / 100)).toFixed(1);
-      fill.style.width = Math.min(util, 100) + '%';
+      fill.style.width = (isInstR() ? instPct : Math.min(util, 100)) + '%';
       countUp(pctEl, pct);
     };
     requestAnimationFrame(() => requestAnimationFrame(go));
@@ -717,7 +735,7 @@
   const sizeCap = (size) => parseInt((String(size || '').match(/\d+/) || ['0'])[0], 10);
   // CHUGG sizes go up in steps of 75 kg/day, to 525. The next size up from the waste per day is recommended (250 kg: CHUGG 300).
   const recSize = (kg) => { kg = num(kg); if (!(kg > 0)) return ''; const st = S.meta.size_step || 75, mx = S.meta.size_max || 525; return 'CHUGG ' + Math.max(st, Math.min(Math.ceil(kg / st) * st, mx)); };
-  const effSize = (r) => (r.report_type === POST ? r.plant_model || '' : r.plant_size || recSize(r.waste_kg));
+  const effSize = (r) => (r.report_type === POST || r.report_type === INST ? r.plant_model || '' : r.plant_size || recSize(r.waste_kg));
   function recParas(r) {
     const size = effSize(r) || 'CHUGG ___';
     const out = [S.meta.rec_p1.replace('{size}', size).replace('{cap}', sizeCap(size) || '___')];
@@ -825,7 +843,7 @@
     const f = fieldEl('YOUR NAME', { cap: 'words', get: () => val, set: (v) => { val = v; } });
     return [
       h('div', { class: 'card' }, h('div', { class: 'pad stack' },
-        h('span', { class: 'tl' }, 'SIGNED IN AS EMPLOYEE'),
+        h('span', { class: 'tl' }, 'YOUR NAME ON REPORTS'),
         h('b', { style: 'font-size:20px' }, ID.name),
         h('p', { class: 'hint', style: 'margin:0' }, 'Your name is filled in as Prepared by on new reports and shown in the change history.'),
         f.el,
@@ -834,13 +852,60 @@
     ];
   }
   const signOut = () => { AUTH.pw = ''; S.adminLinks = null; LS.del('avris.role'); S.loginTab = null; toast('Signed out', 'ok'); if (location.hash === '#/' || !location.hash) route(); else location.hash = '#/'; };
+  // Who can do what. Shown on both profiles so the split is the same everywhere.
+  const ACCESS_EMP = [
+    ['Start any of the three reports', 'Pre-installation, Installation and Post-installation.'],
+    ['Fill in, preview and generate', 'Generate issues the report number and saves it to Google Drive.'],
+    ['Send the report', 'WhatsApp and email to the customer, with the AVRIS service address in Cc.'],
+    ['Download files', 'PDF, Word, CSV or all files, from the report preview.'],
+    ['Back up and restore', 'Every report and photo on this device.'],
+  ];
+  const ACCESS_MASTER = [
+    ['Reopen or delete a completed report', 'Employees cannot change a report once it is generated.'],
+    ['Turn testing on or off', 'For every device at once. Employees then see or lose the test buttons.'],
+    ['The register and Drive folder', 'Every report in the spreadsheet, with PDF and folder links.'],
+    ['Extra report email addresses', 'Added to Sent to on reports sent from the master device.'],
+  ];
+  const accessList = (rows, cls) => h('ul', { class: 'acl ' + (cls || '') }, rows.map(([a, b]) => h('li', null, h('b', null, a), h('span', null, b))));
+  function testStatusLine() {
+    let info = {}; try { info = JSON.parse(LS.get('avris.test.all.info') || '{}'); } catch { info = {}; }
+    const on = testOn();
+    return h('div', { class: 'notice ' + (on ? 'ok' : ''), style: 'margin:0' },
+      h('b', null, on ? 'Testing is ON.' : 'Testing is OFF.'),
+      h('div', { style: 'margin-top:4px;font-weight:400' }, on ? 'Every step shows a TESTING bar with Fill buttons. Use only test customers.' : 'No test buttons. Reports are filled in by hand.'),
+      h('div', { class: 'hint', style: 'margin:4px 0 0' }, `Set by ${MASTER_NAME} for every device${info.at ? `, last changed ${info.at}` : ''}.`));
+  }
+  function myReportsGroup() {
+    const box = h('div', { class: 'stack' }, h('p', { class: 'empty spin' }, 'Counting…'));
+    api('GET', '/api/reports?tab=all&q=').then(({ reports }) => {
+      const types = [['Pre-installation', 'Pre-installation'], [INST, 'Installation'], [POST, 'Post-installation']];
+      const cnt = (ty, st) => reports.filter((r) => (r.report_type || 'Pre-installation') === ty && r.status === st).length;
+      box.replaceChildren(h('table', { class: 'mycount' }, h('thead', null, h('tr', null, h('th', null, 'Report'), h('th', null, 'In progress'), h('th', null, 'Completed'))),
+        h('tbody', null, types.map(([ty, lab]) => h('tr', null, h('td', null, lab),
+          h('td', null, h('button', { type: 'button', class: 'linkbtn', onclick: () => { S.tab = 'drafts'; S.ftype = ty; location.hash = '#/'; } }, String(cnt(ty, 'draft')))),
+          h('td', null, h('button', { type: 'button', class: 'linkbtn', onclick: () => { S.tab = 'sent'; S.ftype = ty; location.hash = '#/'; } }, String(cnt(ty, 'sent')))))))),
+        h('p', { class: 'hint', style: 'margin:0' }, 'Tap a number to open that list.'));
+    }).catch((e) => box.replaceChildren(h('p', { class: 'hint' }, e.message)));
+    return box;
+  }
   function showMe() {
     S.screen = 'me';
     if (isAdmin()) { location.replace('#/admin'); return; }
+    refreshTestState(true).then(() => { if (S.screen === 'me') { const el = $('#teststate'); if (el) el.replaceChildren(testStatusLine()); } });
     screen({
-      header: [h('div', { class: 'row between' }, tag(['Profile', true], ['Employee', false]), h('button', { type: 'button', class: 'chip outline tiny', onclick: signOut }, 'Sign out')),
-        ...title('Profile', 'Signed in as an employee on this device. To sign in as ' + MASTER_NAME + ', sign out first.')],
-      body: h('div', { class: 'stack' }, employeePane()),
+      header: [h('div', { class: 'row between' }, tag(['Profile', true], ['Employee access', false]), h('button', { type: 'button', class: 'chip outline tiny', onclick: signOut }, 'Sign out')),
+        ...title(ID.name || 'Employee', 'You are signed in as an employee on this device.'),
+        h('div', { class: 'rolebar' }, h('span', { class: 'rolechip emp' }, 'EMPLOYEE'), h('span', { class: 'hint', style: 'margin:0' }, `Master login: ${MASTER_NAME} only.`))],
+      body: h('div', { class: 'stack' },
+        group('WHAT YOU CAN DO', h('div', { class: 'stack' }, accessList(ACCESS_EMP, 'yes'),
+          h('div', { class: 'row', style: 'flex-wrap:wrap' }, btn('New report', 'primary', () => { location.hash = '#/'; setTimeout(newReport, 300); }, { small: true }),
+            btn('Reports in progress', '', () => { S.tab = 'drafts'; S.ftype = ''; location.hash = '#/'; }, { small: true }),
+            btn('Completed reports', '', () => { S.tab = 'sent'; S.ftype = ''; location.hash = '#/'; }, { small: true })))),
+        group(`NEEDS ${MASTER_NAME.toUpperCase()} (MASTER LOGIN)`, h('div', { class: 'stack' }, accessList(ACCESS_MASTER, 'no'),
+          h('p', { class: 'hint', style: 'margin:0' }, `Need one of these? Ask ${MASTER_NAME}. To sign in as ${MASTER_NAME} on this device, sign out first.`))),
+        group('TESTING', h('div', { id: 'teststate' }, testStatusLine())),
+        group('YOUR REPORTS ON THIS DEVICE', myReportsGroup()),
+        ...employeePane()),
       footer: [btn('Home', 'primary', goHome)],
     });
   }
@@ -901,23 +966,32 @@
       }));
   }
   function testGroup() {
-    let mob = LS.get('avris.test.mobile') || '', em = LS.get('avris.test.email') || '';
-    const onoff = h('div', { class: 'chips' }, [['1', 'Test buttons on'], ['0', 'Off']].map(([v, t]) => h('button', { type: 'button', class: 'chip' + ((LS.get('avris.testmode') === '1' ? '1' : '0') === v ? ' on' : ''), onclick: (ev) => {
-      LS.set('avris.testmode', v); [...onoff.children].forEach((b) => b.classList.toggle('on', b === ev.target)); toast(v === '1' ? 'Test buttons are on (master login only)' : 'Test buttons are off', 'ok');
-    } }, t)));
+    let mob = LS.get('avris.test.all.mobile') || '', em = LS.get('avris.test.all.email') || '';
+    const status = h('div', null, testStatusLine());
+    const save = async (on) => {
+      const d = mob.replace(/\D/g, '').replace(/^91(?=\d{10}$)/, '');
+      if (mob.trim() && !/^[6-9]\d{9}$/.test(d)) { toast('The test mobile must be a 10-digit number.', 'err'); return; }
+      if (em.trim() && !/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(em.trim())) { toast(`"${em}" is not an email address.`, 'err'); return; }
+      try {
+        const r = await adminCall('set_test', { on, mobile: mob.trim() ? d : '', email: em.trim().toLowerCase() });
+        applyTestState(r.test); status.replaceChildren(testStatusLine()); paint();
+        toast(on ? 'Testing is on for every device' : 'Testing is off for every device', 'ok');
+      } catch (e) {
+        toast(/unknown request/i.test(e.message) || /older version/i.test(e.message) ? 'The Google script needs its December update (cloud/SETUP.md, step 8) before testing can be switched for everyone.' : e.message, 'err');
+      }
+    };
+    const onoff = h('div', { class: 'chips' });
+    const paint = () => onoff.replaceChildren(...[[true, 'Testing ON for everyone'], [false, 'OFF']].map(([v, tx]) => h('button', { type: 'button', class: 'chip' + (testOn() === v ? ' on' : ''), onclick: () => save(v) }, tx)));
+    paint();
     const mf = fieldEl('TEST MOBILE (FOR WHATSAPP)', { ph: 'Your own 10-digit number', type: 'tel', inputmode: 'tel', get: () => mob, set: (x) => { mob = x; } });
     const ef = fieldEl('TEST EMAIL', { ph: 'Your own email', type: 'email', inputmode: 'email', get: () => em, set: (x) => { em = x; } });
     return h('div', { class: 'stack' },
-      h('p', { class: 'hint' }, 'Test buttons (Fill this step, Fill whole report) show only while you are in the master login on this device. They fill empty fields only and never replace anything already typed. The preview is still required.'),
+      status,
+      h('p', { class: 'hint' }, 'One switch for every device. When it is on, every step shows a TESTING bar (Fill this step, Fill whole section, Fill whole report) for employees and for you. Devices pick up the change the next time they open the tool or the home screen. Test buttons fill empty fields only; the preview is still required. Turn it off before real use.'),
       onoff,
-      h('p', { class: 'hint' }, 'Used only when the customer details are empty: put your own number and email here so test messages reach you. Leave them empty to fill contacts by hand.'),
+      h('p', { class: 'hint' }, 'Test contacts, used only when a test report has no customer contact yet, so test messages reach you. They are shared with every device along with the switch.'),
       mf.el, ef.el,
-      btn('Save test contacts', '', () => {
-        const d = mob.replace(/\D/g, '').replace(/^91(?=\d{10}$)/, '');
-        if (mob.trim() && !/^[6-9]\d{9}$/.test(d)) { toast('The test mobile must be a 10-digit number.', 'err'); return; }
-        if (em.trim() && !/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(em.trim())) { toast(`"${em}" is not an email address.`, 'err'); return; }
-        LS.set('avris.test.mobile', mob.trim() ? d : ''); LS.set('avris.test.email', em.trim().toLowerCase()); toast('Saved', 'ok');
-      }));
+      btn('Save test contacts', '', () => save(testOn())));
   }
   function showAdmin() {
     if (!isAdmin()) { location.replace('#/'); return; }
@@ -926,13 +1000,17 @@
     if (!S.adminLinks) adminCall('admin').then((r) => { S.adminLinks = r; if (S.screen === 'admin') showAdmin(); }).catch((e) => { toast(e.message, 'err'); if (!isAdmin()) route(); });
     screen({
       header: [h('div', { class: 'row between' }, tag(['Profile', true], ['Master login', false]), h('button', { type: 'button', class: 'chip outline tiny', onclick: logout }, 'Sign out')),
-        ...title(MASTER_NAME, 'Master login. Employees do not see these tools. Sign out when you are done.')],
+        ...title(MASTER_NAME, 'Master login. Employees do not see these tools. Sign out when you are done.'),
+        h('div', { class: 'rolebar' }, h('span', { class: 'rolechip master' }, '★ MASTER'), h('span', { class: 'hint', style: 'margin:0' }, 'Everything an employee can do, plus the tools below.'))],
       body: h('div', { class: 'stack' },
+        group('ACCESS AT A GLANCE', h('div', { class: 'acgrid' },
+          h('div', null, h('span', { class: 'tl' }, 'EMPLOYEES AND YOU'), accessList(ACCESS_EMP, 'yes')),
+          h('div', null, h('span', { class: 'tl' }, 'ONLY YOU (MASTER)'), accessList(ACCESS_MASTER, 'no')))),
+        group('TESTING (FOR EVERY DEVICE)', testGroup()),
         group('ALL REPORTS IN THE REGISTER (SPREADSHEET)', registerGroup()),
         group('EDITING REPORTS', h('div', { class: 'stack' },
           h('p', { class: 'hint', style: 'margin:0' }, 'While you are in the master login, completed reports on this device show Reopen to edit, and can be moved to the trash. Employees can only fill in and generate.'),
           btn('Open completed reports', '', () => { S.tab = 'sent'; location.hash = '#/'; }, { small: true }))),
-        group('TESTING', testGroup()),
         group('REPORT EMAIL', teamGroup()),
         group('GOOGLE REGISTER CONNECTION', connGroup())),
       footer: [btn('Home', 'primary', goHome)],
@@ -953,8 +1031,9 @@
     S.screen = 'home'; R = null; S.list = null; SV.pending = {}; SV.rid = null; fieldRegs.clear();
     const tabs = h('div', { class: 'chips', style: 'margin-top:10px' }, [['drafts', 'In progress'], ['sent', 'Completed'], ['trash', 'Trash']].map(([k, t]) =>
       h('button', { type: 'button', class: 'chip' + (S.tab === k ? ' on' : ''), onclick: () => { S.tab = k; S.list = null; showHome(); } }, t)));
-    const ftypes = h('div', { class: 'chips small', style: 'margin-top:8px' }, [['', 'All types'], ['Pre-installation', 'Pre-installation'], [POST, 'Post-installation']].map(([k, t]) =>
-      h('button', { type: 'button', class: 'chip' + ((S.ftype || '') === k ? ' on' : ''), onclick: () => { S.ftype = k; [...ftypes.children].forEach((b, i) => b.classList.toggle('on', i === ['', 'Pre-installation', POST].indexOf(k))); renderList(); } }, t)));
+    const FT = [['', 'All types'], ['Pre-installation', 'Pre-installation'], [INST, 'Installation'], [POST, 'Post-installation']];
+    const ftypes = h('div', { class: 'chips small', style: 'margin-top:8px' }, FT.map(([k, t]) =>
+      h('button', { type: 'button', class: 'chip' + ((S.ftype || '') === k ? ' on' : ''), onclick: () => { S.ftype = k; [...ftypes.children].forEach((b, i) => b.classList.toggle('on', FT[i][0] === k)); renderList(); } }, t)));
     const search = h('input', { type: 'search', placeholder: 'Search customer, number or author', value: S.q, 'aria-label': 'Search reports', style: 'width:100%;border:2px solid var(--ink);padding:10px 12px;font-size:15px;background:#fff;margin-top:10px;border-radius:0' });
     let st;
     search.addEventListener('input', () => { clearTimeout(st); st = setTimeout(() => { S.q = search.value.trim(); loadList(); }, 250); });
@@ -963,23 +1042,25 @@
       btn('All PDFs (ZIP)', '', () => download('/api/export/all.zip?tab=sent', 'PDFs'), { small: true })) : null;
     screen({
       header: [h('div', { class: 'row between' }, tag(['AVRIS', true], ['Visit report', false]),
-        h('button', { type: 'button', class: 'chip outline tiny', 'aria-label': 'Profile', onclick: () => { location.hash = isAdmin() ? '#/admin' : '#/me'; } }, isAdmin() ? '★ ' + MASTER_NAME : ID.name)),
-      ...title('Site visit reports', 'Everything saves automatically on this device. Fill a report in, then generate the PDF.'), h('div', { class: 'home-tools' }, tabs, ftypes, search)],
+        h('button', { type: 'button', class: 'chip outline tiny profchip', 'aria-label': 'Profile and access', onclick: () => { location.hash = isAdmin() ? '#/admin' : '#/me'; } }, isAdmin() ? '★ ' + MASTER_NAME + ' · MASTER' : (ID.name || 'Employee') + ' · EMPLOYEE')),
+      ...title('AVRIS reports', 'Three kinds of report: pre-installation, installation and post-installation. Everything saves automatically on this device.'), testPill(), h('div', { class: 'home-tools' }, tabs, ftypes, search)],
       body: h('div', null, bulk, h('div', { id: 'list', class: 'list-grid', style: 'margin-top:12px' })),
-      footer: [btn('New visit report', 'primary', newReport)],
+      footer: [btn('New report', 'primary', newReport)],
       size: 'full',
     });
     renderList();
     loadList();
     startPolling('home');
+    refreshTestState(true).then(() => { const b = $('#testpill'); if (b) b.replaceWith(testPill()); });
   }
+  const testPill = () => (testOn() ? h('div', { id: 'testpill', class: 'notice', style: 'margin:8px 0 0;font-size:12px' }, `TESTING IS ON (set by ${MASTER_NAME}). Test buttons show on every step.`) : h('i', { id: 'testpill', class: 'hidden' }));
   function renderList() {
     const box = $('#list');
     if (!box) return;
     if (!S.list) { box.replaceChildren(h('p', { class: 'empty spin' }, 'Loading…')); return; }
     const list = S.ftype ? S.list.filter((r) => (r.report_type || 'Pre-installation') === S.ftype) : S.list;
     if (!list.length) {
-      box.replaceChildren(h('p', { class: 'empty' }, S.q || S.ftype ? 'No reports match.' : ({ drafts: 'No reports in progress. Tap New visit report to start one.', sent: 'No reports have been sent yet.', trash: 'The trash is empty.' })[S.tab]));
+      box.replaceChildren(h('p', { class: 'empty' }, S.q || S.ftype ? 'No reports match.' : ({ drafts: 'No reports in progress. Tap New report to start a pre-installation, installation or post-installation report.', sent: 'No reports have been sent yet.', trash: 'The trash is empty.' })[S.tab]));
       return;
     }
     box.replaceChildren(...list.map(reportCard));
@@ -994,7 +1075,7 @@
     const open = r.deleted ? null : () => { location.hash = sent ? '#/lead/' + r.id : `#/r/${r.id}/${resumeStep(r.id) + 1}`; };
     const chipText = r.deleted ? 'Deleted' : sent ? r.lead_status : 'Open';
     const main = h('button', { type: 'button', class: 'main', onclick: open, disabled: !open },
-      h('div', { class: 'grow' }, h('span', { class: 'typetag' + (r.report_type === POST ? ' post' : '') }, r.report_type === POST ? 'POST' : 'PRE'),
+      h('div', { class: 'grow' }, h('span', { class: 'typetag' + (r.report_type === POST ? ' post' : r.report_type === INST ? ' inst' : '') }, TYPE_TAG(r.report_type)),
         h('div', { class: 'name' }, r.customer || 'Untitled visit'), h('div', { class: 'sub' }, sub)),
       h('span', { class: 'chip' + (chipText === 'New' ? ' on' : ' outline') + ' tiny', style: 'background:' + (chipText === 'New' ? 'var(--green)' : '#fff') }, chipText));
     const tools = h('div', { class: 'tools' },
@@ -1008,10 +1089,11 @@
       title: 'Which report?', icon: 'q',
       body: h('div', { class: 'stack' },
         h('p', null, 'Pick one. You cannot change it later.'),
-        h('div', { class: 'typepick' },
-          h('div', { class: 'tp' }, h('b', null, 'Pre-installation'), h('span', null, 'Site visit before the plant: waste, space, plant size.')),
-          h('div', { class: 'tp' }, h('b', null, 'Post-installation'), h('span', null, 'Visit after the plant is in: hour metre, training, handover.')))),
-      actions: [{ label: 'Pre-installation', kind: 'primary', value: 'Pre-installation' }, { label: 'Post-installation', kind: 'primary', value: POST }],
+        h('div', { class: 'typepick three' },
+          h('div', { class: 'tp' }, h('span', { class: 'tpn' }, '1'), h('b', null, 'Pre-installation'), h('span', null, 'Site visit before the plant: waste, space, plant size.')),
+          h('div', { class: 'tp' }, h('span', { class: 'tpn' }, '2'), h('b', null, 'Installation'), h('span', null, 'The day the plant goes in: form AVRIS/INST/R01, checklist rows 10 to 28 with photo proof, stickers.')),
+          h('div', { class: 'tp' }, h('span', { class: 'tpn' }, '3'), h('b', null, 'Post-installation'), h('span', null, 'Visit after the plant is in: hour metre, plant checks, action taken.')))),
+      actions: [{ label: 'Pre-installation', kind: 'primary', value: 'Pre-installation' }, { label: 'Installation', kind: 'primary', value: INST }, { label: 'Post-installation', kind: 'primary', value: POST }],
     });
     if (!type) return;
     try { const { report } = await api('POST', '/api/reports', { report_type: type }); location.hash = `#/r/${report.id}/1`; }
@@ -1049,24 +1131,319 @@
     recoverOutbox(id);
     if (!R.can_edit) { location.replace('#/lead/' + id); return; }
     S.screen = 'step'; S.step = Math.min(Math.max(n, 0), LAST());
+    if (isInstR() && instSec(S.step) > 1) {   // a link straight into a later section: back to the first thing still missing
+      const block = instBlocking(instSec(S.step));
+      if (block.length) { toast(`Finish ${INST_SEC_NAMES[instSec(block[0][1])]} first.`, 'err'); location.replace(`#/r/${id}/${block[0][1] + 1}`); return; }
+    }
     LS.set('avris.step.' + id, String(S.step));
     renderStep();
+    if (isInstR()) scrollRow();
     startPolling('report');
   }
+
+  // ---------------------------------------------------------------- photos: camera or gallery (all report types)
+  // Two buttons everywhere a photo is added. "Take photo" opens the rear camera; "Gallery" opens the photo library.
+  // Both work on iPhone and Android. On a laptop both open the file picker.
+  const PHOTO_ACCEPT = 'image/jpeg,image/png,image/webp,image/heic,image/heif';
+  const CAM_SVG = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h4l2-3h6l2 3h4v11H3z"/><circle cx="12" cy="13" r="3.5"/></svg>';
+  const GAL_SVG = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16"/><path d="M3 16l5-5 4 4 3-3 6 6"/><circle cx="16" cy="9" r="1.6"/></svg>';
+  function photoButtons(onFiles, o = {}) {
+    const mk = (cam) => {
+      const inp = h('input', { type: 'file', accept: PHOTO_ACCEPT, class: 'hidden', capture: cam ? 'environment' : null, multiple: !cam && o.multiple ? true : null });
+      inp.addEventListener('change', () => { const f = [...(inp.files || [])]; inp.value = ''; if (f.length) onFiles(o.max ? f.slice(0, o.max) : f, f.length); });
+      return inp;
+    };
+    const lab = (svg, text, cam) => { const l = h('label', { class: 'btn small shotbtn' + (o.primary && cam ? ' primary' : '') }, mk(cam)); l.insertAdjacentHTML('afterbegin', svg + `<span>${text}</span>`); return l; };
+    return h('div', { class: 'shotbtns' }, lab(CAM_SVG, o.camLabel || 'Take photo', true), lab(GAL_SVG, o.galLabel || 'Gallery', false));
+  }
+
+  // ---------------------------------------------------------------- installation report (form AVRIS/INST/R01)
+  // Three sections: 1. CHUGG details (steps 1 to 3), 2. Checklist (step 4, one page), 3. Sign-off (step 5).
+  // A section opens only when the sections before it are complete.
+  const instSec = (n) => (n <= 2 ? 1 : n === 3 ? 2 : 3);
+  const INST_SEC_NAMES = { 1: 'CHUGG details', 2: 'Checklist', 3: 'Sign-off' };
+  const INST_SEC_SUB = { 1: 'Plant, customer, site', 2: 'Questions with photos', 3: 'Signatures, then generate' };
+  const notPreview = ([l]) => !/^Preview the report/.test(l);
+  const instBlocking = (sec) => (R.missing || []).filter((x) => notPreview(x) && instSec(x[1]) < sec);
+  const instSecDone = (sec) => !(R.missing || []).some((x) => notPreview(x) && instSec(x[1]) === sec);
+  const rowOf = (label) => { const m = /^Row (\d+)/.exec(label || ''); return m ? +m[1] : 0; };
+  async function freshMissing() {
+    try { await flush(); const fresh = await loadReport(R.id); R.missing = fresh.missing; R.version = fresh.version; R.photos = fresh.photos; } catch { /* offline: use what we have */ }
+  }
+  // Open step n, unless an earlier section is still incomplete. Returns false when it stopped.
+  async function instGate(n) {
+    if (!isInstR() || instSec(n) === 1) return true;
+    await freshMissing();
+    const block = instBlocking(instSec(n));
+    if (!block.length) return true;
+    const first = Math.min(...block.map(([, st]) => instSec(st)));
+    const name = INST_SEC_NAMES[first];
+    let close;
+    const p = modal({ title: `Finish ${name} first`, icon: 'warn', tone: 'warn',
+      body: h('div', null, h('p', null, `${INST_SEC_NAMES[instSec(n)]} opens when ${name} is finished. These are still missing. Tap one to go to it.`),
+        h('ul', { class: 'mlist' }, block.slice(0, 10).map(([l, st]) => h('li', null, h('button', { type: 'button', class: 'linkbtn', style: 'text-align:left', onclick: () => { if (close) close(); jumpTo(st, l); } }, l)))),
+        block.length > 10 ? h('p', { class: 'hint' }, `and ${block.length - 10} more.`) : null),
+      actions: [{ label: 'OK', kind: 'primary', value: false }] });
+    close = () => { const x = document.querySelector('.modal-wrap .modal-x'); if (x) x.click(); };
+    await p;
+    return false;
+  }
+  function jumpTo(st, label) {
+    const row = rowOf(label);
+    if (row) { S.iopen = S.iopen || {}; S.iopen[row] = true; S.scrollRow = row; }
+    if (st === S.step && S.screen === 'step') { renderStep(true); scrollRow(); } else location.hash = `#/r/${R.id}/${st + 1}`;
+  }
+  function scrollRow() {
+    const n = S.scrollRow; if (!n) return;
+    S.scrollRow = 0;
+    setTimeout(() => { const el = document.getElementById('irow-' + n); if (el) el.scrollIntoView({ behavior: REDUCED() ? 'auto' : 'smooth', block: 'start' }); }, 120);
+  }
+  function instTabs(n) {
+    return h('div', { class: 'isecs', role: 'tablist', 'aria-label': 'Sections of the installation report' }, [1, 2, 3].map((sec) => {
+      const cur = instSec(n) === sec, done = instSecDone(sec), lock = !cur && sec > 1 && instBlocking(sec).length > 0;
+      const first = sec === 1 ? 0 : sec === 2 ? 3 : 4;
+      const b = h('button', { type: 'button', role: 'tab', 'aria-selected': String(cur), class: 'isec' + (cur ? ' on' : '') + (done ? ' ok' : '') + (lock ? ' lock' : ''),
+        onclick: () => { if (!cur || first !== n) goStep(first); } },
+        h('span', { class: 'isec-n' }), h('span', { class: 'isec-t' }, h('b', null, INST_SEC_NAMES[sec]), h('small', null, INST_SEC_SUB[sec])));
+      b.firstChild.innerHTML = done ? '✓' : lock ? LOCK_SVG : String(sec);
+      return b;
+    }));
+  }
+  // Client-side copy of the row rules (the engine has the same rules and decides at Generate)
+  const hasTag = (t) => (R.photos || []).some((p) => p.tag === t);
+  const EMAIL_OK_RE = /^[^\s@,;<>]+@[^\s@,;<>]+\.[a-z]{2,}$/i;
+  function icMiss(k, n, kind) {
+    if (kind === 'reading') return [!String(R[`ic_${k}_val`] || '').trim() ? 'reading' : '', !hasTag(`Row ${n}`) ? 'photo' : ''].filter(Boolean);
+    const a = R[`ic_${k}`];
+    if (!a) return ['answer'];
+    if (a === 'Yes') return [!hasTag(`Row ${n}`) ? 'photo' : '', k === 'iot' && !EMAIL_OK_RE.test(String(R.ic_iot_mail || '').trim()) ? 'mail' : ''].filter(Boolean);
+    return R[`ic_${k}_reason`] ? [] : ['reason'];
+  }
+  function stMiss(k, n) {
+    const a = R[`st_${k}`];
+    if (!a) return ['answer'];
+    if (a === 'Yes') return [!hasTag(`Row ${n}`) ? 'photo' : '', !R[`st_${k}_spot`] ? 'spot' : '', (k === 'contact' || k === 'qr') && !R[`st_${k}_ok`] ? 'check' : ''].filter(Boolean);
+    return R[`st_${k}_reason`] ? [] : ['reason'];
+  }
+  function hoMiss(n) {
+    if (n === 26) return !R.sop_ans || (R.sop_ans === 'Yes' && !String(R.sop_to || '').trim()) ? ['x'] : [];
+    if (n === 27) return !R.followup || (R.followup === 'Yes' && !(R.pending_pick || []).length && !String(R.pending_text || '').trim()) ? ['x'] : [];
+    const any = (R.mat_pick || []).length || String(R.mat_other || '').trim();
+    return !any ? ['x'] : !hasTag('Row 28') ? ['photo'] : [];
+  }
+  const rowState = (miss, started) => (!miss.length ? h('span', { class: 'state ok' }, 'Done') : !started ? null
+    : h('span', { class: 'state need' }, miss.includes('photo') ? 'Add photo' : 'Not finished'));
+  // Photos for one row (or one item): thumbnails, remove, and the camera / gallery buttons
+  function rowPhotos(tag, tip, required, title) {
+    const max = S.meta.inst_photo_max || 2;
+    const list = (R.photos || []).map((p, i) => [p, i]).filter(([p]) => p.tag === tag);
+    const room = max - list.length;
+    const thumbs = h('div', { class: 'ithumbs' }, list.map(([p, i]) => {
+      const img = h('img', { alt: tag });
+      blobUrl(photoPath(R.id, p.file)).then((u) => { img.src = u; }).catch(() => {});
+      return h('div', { class: 'ithumb' },
+        h('button', { type: 'button', class: 'iview', 'aria-label': 'View photo', onclick: () => lightbox(R.photos, i) }, img),
+        h('button', { type: 'button', class: 'idel', 'aria-label': 'Remove photo', onclick: async () => {
+          if (!(await ask('Remove this photo?', 'It is taken off this row. Your phone keeps its own copy.', 'Remove', 'danger'))) return;
+          try { await api('DELETE', `/api/reports/${R.id}/photos/${p.file}`); const rep = await loadReport(R.id); R.photos = rep.photos; R.missing = rep.missing; R.version = rep.version; renderStep(true); }
+          catch (e) { toast(e.message, 'err'); }
+        } }, '×'));
+    }));
+    const need = required && !list.length;
+    return h('div', { class: 'ishot' + (list.length ? ' has' : need ? ' need' : '') },
+      h('div', { class: 'ishot-head' }, h('b', null, title || 'PHOTO'), h('small', null, list.length ? `${list.length} of ${max} added` : required ? 'Needed' : 'Optional')),
+      tip ? h('div', { class: 'ishot-tip' }, tip) : null,
+      list.length ? thumbs : null,
+      room > 0 ? photoButtons((files, total) => { if (total > room) toast(`Only ${room} more photo${room > 1 ? 's' : ''} fit on this row. Kept the first.`); uploadPhotos(files, tag); }, { multiple: room > 1, max: room })
+        : h('p', { class: 'hint', style: 'margin:0' }, `That is the most for this question (${max}). Remove one to change it.`),
+      h('p', { class: 'hint photonote', style: 'margin:6px 0 0' }));
+  }
+  const reRender = (fromSync) => { if (!fromSync) renderStep(true); };
+  function icard(n, title, sub, miss, started, kids) {
+    S.iopen = S.iopen || {};
+    const open = S.iopen[n] !== false;
+    return h('div', { class: 'ick' + (miss.length ? '' : ' done') + (open ? '' : ' shut'), id: 'irow-' + n },
+      h('button', { type: 'button', class: 'ick-head', 'aria-expanded': String(open), onclick: () => { S.iopen[n] = !open; renderStep(true); } },
+        h('span', { class: 'rno' }, String(n)), h('span', { class: 'ick-t' }, h('b', null, title), sub && open ? h('small', null, sub) : null),
+        rowState(miss, started), h('span', { class: 'chev' + (open ? ' up' : ''), 'aria-hidden': 'true' })),
+      open ? h('div', { class: 'ick-body stack' }, kids) : null);
+  }
+  const shortLab = (l) => l.split(' (')[0].split('. If')[0];
+  // Each row asked as a plain question. The printed report keeps the paper form's wording (AVRIS/INST/R01).
+  const IQ = {
+    hardness: ['How hard is the raw water?', 'Test the water that will be used to mix cow dung and to crush food waste. Type the reading in ppm.'],
+    chlorine: ['How much chlorine is in the raw water?', 'Test the same water. If the test shows no chlorine, type 0.'],
+    valve: ['Is the valve fixed on the gas holder?', ''],
+    flexi: ['Is the flexible hose connected from the gas holder to the gas balloon?', ''],
+    pvc: ['Is the PVC gas pipe laid from the gas balloon to the burner, with a water trap?', 'The water trap stops water from reaching the burner.'],
+    burner: ['Is the burner installed in the kitchen?', ''],
+    booster: ['Are the booster pump, controller and sensor installed?', ''],
+    cowdung: ['Has the first load of cow dung been put into the plant?', ''],
+    jacket: ['Is the water jacket filled with water?', ''],
+    crusher: ['Is the food waste crusher installed?', ''],
+    slurry: ['Is the slurry pump installed?', ''],
+    iot: ['Is the IoT device installed?', 'If yes, type the email ID that will get its alerts.'],
+  };
+  function checkRow([k, n, lab, kind, shot]) {
+    const miss = icMiss(k, n, kind), a = R[`ic_${k}`];
+    const started = !!(a || String(R[`ic_${k}_val`] || '').trim() || hasTag(`Row ${n}`));
+    const kids = [];
+    if (kind === 'reading') {
+      kids.push(F(`ic_${k}_val`, 'READING, IN PPM *', { ph: k === 'chlorine' ? 'For example 0' : 'For example 225', inputmode: 'decimal' }));
+      if (k === 'hardness') kids.push(group('WHERE DOES THE WATER COME FROM?', chips(S.meta.inst_sources, 'ic_hardness_source', { small: true })));
+      kids.push(group('HOW DID YOU TEST IT?', chips(S.meta.inst_methods, `ic_${k}_method`, { small: true })));
+      kids.push(rowPhotos(`Row ${n}`, shot, true));
+    } else {
+      kids.push(group('YOUR ANSWER *', chips(S.meta.inst_answers, `ic_${k}`, { onChange: reRender })));
+      if (a === 'Yes') {
+        if (k === 'pvc') kids.push(cols(F('ic_pvc_length', 'HOW LONG IS THE PIPE? (METRES)', { ph: 'For example 12', inputmode: 'decimal' }), group('IS THE WATER TRAP FITTED?', chips(S.meta.yes_no, 'ic_pvc_trap', { small: true }))));
+        if (k === 'cowdung') kids.push(F('ic_cowdung_qty', 'HOW MUCH COW DUNG? (KG)', { ph: 'For example 200', inputmode: 'decimal' }));
+        if (k === 'iot') kids.push(F('ic_iot_mail', 'EMAIL ID FOR THE IOT ALERTS *', { ph: 'name@company.com', type: 'email', inputmode: 'email', cap: 'lower' }), F('ic_iot_devid', 'DEVICE NUMBER (IF IT SHOWS ONE)', { cap: 'upper' }));
+        kids.push(rowPhotos(`Row ${n}`, shot, true));
+      } else if (a) {
+        kids.push(group('WHY NOT? *', chips(S.meta.inst_reasons, `ic_${k}_reason`, { small: true, onChange: reRender })));
+        kids.push(rowPhotos(`Row ${n}`, 'If it helps, show what is still to be done.', false, 'PHOTO (OPTIONAL)'));
+      }
+    }
+    kids.push(F(`ic_${k}_note`, 'ANYTHING TO ADD? (OPTIONAL)', { ph: 'A short note for the customer or the office', cap: 'sentences' }));
+    return icard(n, (IQ[k] || [shortLab(lab)])[0], (IQ[k] || [])[1] || '', miss, started, kids);
+  }
+  const STICK_Q = { chugg: 'Is the CHUGG logo sticker stuck on the plant?', avris: 'Is the AVRIS logo sticker stuck on the plant?', contact: 'Is the "Contact us" sticker stuck on the plant?', qr: 'Is the QR code sticker for complaints stuck on the plant?' };
+  const STICK_HINT = { chugg: '', avris: '', contact: 'It has the AVRIS phone number and email.', qr: 'Customers scan it to report a problem.' };
+  const STICK_ASK = { contact: 'Can you read the phone number and email on it?', qr: 'Scan it with your phone. Does the complaint page open?' };
+  function stickerRow([k, n, lab, shot]) {
+    const miss = stMiss(k, n), a = R[`st_${k}`];
+    const kids = [group('YOUR ANSWER *', chips(S.meta.yes_no, `st_${k}`, { onChange: reRender }))];
+    if (a === 'Yes') {
+      kids.push(rowPhotos(`Row ${n}`, shot, true));
+      kids.push(group('WHERE IS IT STUCK? *', chips(S.meta.sticker_spots, `st_${k}_spot`, { small: true, onChange: reRender })));
+      if (STICK_ASK[k]) {
+        kids.push(group(STICK_ASK[k] + ' *', chips(S.meta.yes_no, `st_${k}_ok`, { onChange: reRender })));
+        if (R[`st_${k}_ok`] === 'No') kids.push(h('div', { class: 'notice warn', style: 'margin:0' }, k === 'qr' ? 'Tell the office that the QR code does not open the complaint page, and write it in the note below.' : 'Put on a new sticker if you can. If not, write it in the note below.'));
+      }
+    } else if (a === 'No') kids.push(group('WHY NOT? *', chips(S.meta.sticker_reasons, `st_${k}_reason`, { small: true, onChange: reRender })));
+    kids.push(F(`st_${k}_note`, 'ANYTHING TO ADD? (OPTIONAL)', { cap: 'sentences' }));
+    return icard(n, STICK_Q[k], STICK_HINT[k], miss, !!(a || hasTag(`Row ${n}`)), kids);
+  }
+  function materialsList() {
+    const pick = () => R.mat_pick || [];
+    return h('div', { class: 'stack' }, (S.meta.inst_materials || []).map(([k, lab, unit]) => {
+      const on = pick().includes(k);
+      return h('div', { class: 'matrow' },
+        h('button', { type: 'button', class: 'chip' + (on ? ' on' : ''), 'aria-pressed': String(on), onclick: () => {
+          const order = S.meta.inst_materials.map((x) => x[0]);
+          setField('mat_pick', (on ? pick().filter((x) => x !== k) : [...pick(), k]).sort((a, b) => order.indexOf(a) - order.indexOf(b)));
+          renderStep(true);
+        } }, (on ? '✓ ' : '') + lab),
+        on ? h('div', { class: 'matqty' }, F(`mat_${k}`, unit === 'kg' ? 'HOW MANY KG?' : unit === 'pack' ? 'HOW MANY PACKS?' : unit === 'copy' ? 'HOW MANY COPIES?' : 'HOW MANY?', { ph: unit === 'kg' ? 'For example 40' : '1', inputmode: 'decimal' })) : null);
+    }));
+  }
+  function handoverRows() {
+    const out = [];
+    out.push(icard(26, 'Did you explain to the site team how to run the plant?', 'This is the SOP, the standard way to feed and look after the plant.', hoMiss(26), !!R.sop_ans, [
+      group('YOUR ANSWER *', chips(S.meta.yes_no, 'sop_ans', { onChange: reRender })),
+      R.sop_ans === 'Yes' ? cols(F('sop_to', 'WHO DID YOU EXPLAIN IT TO? *', { ph: 'Name', cap: 'words' }), F('sop_desig', 'THEIR JOB', { ph: 'For example kitchen supervisor', cap: 'words' })) : null,
+      R.sop_ans === 'Yes' ? group('DID YOU LEAVE A COPY OF THE SOP?', chips(S.meta.sop_copy, 'sop_copy', { small: true })) : null,
+      R.sop_ans === 'No' ? h('div', { class: 'notice warn', style: 'margin:0' }, 'The site team must be shown how to run the plant before it starts. Add it as pending work in the next question.') : null]));
+    out.push(icard(27, 'Is another visit needed?', 'Say if any work is still pending, and when you will come back.', hoMiss(27), !!R.followup, [
+      group('YOUR ANSWER *', chips(S.meta.followup, 'followup', { onChange: reRender })),
+      R.followup === 'No' ? h('div', { class: 'notice ok', style: 'margin:0' }, 'All the work is done. Nothing is pending.') : null,
+      R.followup === 'Yes' ? DF('followup_date', 'DATE OF THE NEXT VISIT (IF FIXED)', { clear: true }) : null,
+      R.followup === 'Yes' ? group('WHAT WORK IS STILL PENDING? *', chips(S.meta.inst_pending, 'pending_pick', { multi: true, onChange: reRender })) : null,
+      R.followup === 'Yes' ? F('pending_text', 'MORE DETAIL (OPTIONAL)', { multi: true, ph: 'What is left, and who will do it', cap: 'sentences' }) : null]));
+    const anyMat = (R.mat_pick || []).length || String(R.mat_other || '').trim();
+    out.push(icard(28, 'What did you hand over to the customer?', 'Tap each item you gave them, then type how many.', hoMiss(28), !!(anyMat || hasTag('Row 28')), [
+      materialsList(),
+      F('mat_other', 'ANYTHING ELSE YOU GAVE THEM', { ph: 'Item and how many', cap: 'sentences' }),
+      rowPhotos('Row 28', 'All the items together, in one photo.', !!anyMat, 'PHOTO OF THE ITEMS')]));
+    return out;
+  }
+  function stepIChecklist() {
+    const M = S.meta;
+    const ck = (from, to) => (M.inst_checks || []).filter(([, n]) => n >= from && n <= to);
+    const done = (list, fn) => list.filter((x) => !fn(x).length).length;
+    const groups = [
+      { id: 'water', label: 'Water', title: 'Water tests', rows: 'Form rows 10 to 11', nos: [10, 11], items: ck(10, 11), fn: ([k, n, , kind]) => icMiss(k, n, kind), card: checkRow },
+      { id: 'gas', label: 'Gas line', title: 'Gas line', rows: 'Form rows 12 to 15', nos: [12, 13, 14, 15], items: ck(12, 15), fn: ([k, n, , kind]) => icMiss(k, n, kind), card: checkRow, yesAll: true },
+      { id: 'equip', label: 'Equipment', title: 'Plant equipment', rows: 'Form rows 16 to 21', nos: [16, 17, 18, 19, 20, 21], items: ck(16, 21), fn: ([k, n, , kind]) => icMiss(k, n, kind), card: checkRow, yesAll: true },
+      { id: 'stickers', label: 'Stickers', title: 'The four stickers', rows: 'Form rows 22 to 25', nos: [22, 23, 24, 25], items: M.inst_stickers || [], fn: ([k, n]) => stMiss(k, n), card: stickerRow },
+      { id: 'handover', label: 'Handover', title: 'Handing over', rows: 'Form rows 26 to 28', nos: [26, 27, 28], items: [26, 27, 28], fn: (n) => hoMiss(n), card: null },
+    ].map((g) => ({ ...g, done: done(g.items, g.fn), total: g.items.length }));
+    const dn = groups.reduce((a, g) => a + g.done, 0), tot = groups.reduce((a, g) => a + g.total, 0);
+    const setAll = (v) => { S.iopen = S.iopen || {}; groups.forEach((g) => g.nos.forEach((n) => { S.iopen[n] = v; })); renderStep(true); };
+    const closeDone = () => { S.iopen = S.iopen || {}; groups.forEach((g) => g.items.forEach((it, i) => { if (!g.fn(it).length) S.iopen[g.nos[i]] = false; })); renderStep(true); };
+    const jump = h('div', { class: 'ijump' },
+      h('div', { class: 'ijump-bar' }, h('i', { style: `width:${Math.round((100 * dn) / tot)}%` })),
+      h('div', { class: 'ijump-row' }, groups.map((g) => h('button', { type: 'button', class: 'jchip' + (g.done === g.total ? ' on' : ''), onclick: () => { const el = document.getElementById('igrp-' + g.id); if (el) el.scrollIntoView({ behavior: REDUCED() ? 'auto' : 'smooth', block: 'start' }); } },
+        h('b', null, g.label), h('span', null, `${g.done}/${g.total}`)))));
+    const strip = () => h('div', { class: 'istrip' }, (M.inst_stickers || []).map(([k, n, lab]) => {
+      const ph = (R.photos || []).find((p) => p.tag === `Row ${n}`), ok = !stMiss(k, n).length;
+      const box = h('span', { class: 'istrip-img' }, ph ? null : String(n));
+      if (ph) blobUrl(photoPath(R.id, ph.file)).then((u) => { box.style.backgroundImage = `url(${u})`; }).catch(() => {});
+      return h('button', { type: 'button', class: 'istrip-i' + (ok ? ' ok' : R[`st_${k}`] ? ' todo' : ''), onclick: () => { S.iopen = S.iopen || {}; S.iopen[n] = true; S.scrollRow = n; renderStep(true); scrollRow(); } },
+        box, h('small', null, ({ chugg: 'CHUGG logo', avris: 'AVRIS logo', contact: 'Contact us', qr: 'QR code' })[k]));
+    }));
+    const sections = groups.map((g) => h('section', { class: 'igrp', id: 'igrp-' + g.id },
+      h('div', { class: 'igrp-head' }, h('div', { class: 'grow' }, h('span', { class: 'tl' }, g.rows.toUpperCase()), h('h2', null, g.title)), h('span', { class: 'state ' + (g.done === g.total ? 'ok' : 'count') }, `${g.done} of ${g.total}`)),
+      g.yesAll ? h('div', { class: 'chips small' }, h('button', { type: 'button', class: 'chip outline', onclick: async () => {
+        if (!(await ask(`Answer Yes to every ${g.title.toLowerCase()} question?`, 'Only if all of it was done on this visit. Each one still needs its photo.', 'Answer Yes'))) return;
+        g.items.forEach(([k, n]) => { if (!R[`ic_${k}`]) setField(`ic_${k}`, 'Yes'); S.iopen = S.iopen || {}; S.iopen[n] = true; });
+        renderStep(true);
+      } }, 'All of these done? Answer Yes to all')) : null,
+      g.id === 'stickers' ? strip() : null,
+      h('div', { class: 'stack' }, g.card ? g.items.map(g.card) : handoverRows())));
+    setTimeout(scrollRow, 0);
+    return [jump,
+      h('div', { class: 'notice' + (dn === tot ? ' ok' : ''), style: 'margin:0' }, `${dn} of ${tot} questions answered with their photos.` + (dn === tot ? ' You can now go to Sign-off.' : ' Sign-off opens when all of them are done.')),
+      h('div', { class: 'chips small' }, h('button', { type: 'button', class: 'chip outline', onclick: () => setAll(true) }, 'Open all'),
+        h('button', { type: 'button', class: 'chip outline', onclick: () => setAll(false) }, 'Close all'),
+        h('button', { type: 'button', class: 'chip outline', onclick: closeDone }, 'Close the finished ones')),
+      sections];
+  }
+  function installersField() {
+    const list = () => R.installers || [];
+    let saved = []; try { saved = JSON.parse(LS.get('avris.installers') || '[]'); } catch { saved = []; }
+    const names = [...new Set([...(S.meta.inst_installers || []), ...saved, ...list()])];
+    const add = h('input', { type: 'text', placeholder: 'Add another name', autocapitalize: 'words', maxlength: 60, 'aria-label': 'Add an installer' });
+    const put = (arr) => { setField('installers', arr); renderStep(true); };
+    const addName = () => { const v = capWords(add.value.trim()); if (!v) return; if (!list().includes(v)) { LS.set('avris.installers', JSON.stringify([...new Set([...saved, v])].slice(-30))); put([...list(), v]); } add.value = ''; };
+    add.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addName(); } });
+    fieldRegs.set('installers', { el: add, sync() { /* structural */ } });
+    return group('WHO INSTALLED THE PLANT? * (TAP EVERYONE WHO WAS THERE)', h('div', { class: 'stack', style: 'gap:8px' },
+      h('div', { class: 'chips' }, names.map((nm) => { const on = list().includes(nm); return h('button', { type: 'button', class: 'chip' + (on ? ' on' : ''), 'aria-pressed': String(on), onclick: () => put(on ? list().filter((x) => x !== nm) : [...list(), nm]) }, nm); })),
+      h('div', { class: 'field' }, h('div', { class: 'box row', style: 'flex-wrap:nowrap;gap:0' }, add, h('button', { type: 'button', class: 'btn small fixed', style: 'border:0;border-left:2px solid var(--ink)', onclick: addName }, 'Add')))));
+  }
+  const stepIPlant = () => {
+    const warn = h('div');
+    const check = () => { const a = toIso(R.unload_date), b = toIso(R.install_date); warn.replaceChildren(...(a && b && b < a ? [h('div', { class: 'notice warn', style: 'margin:0' }, 'The install date is before the date the plant arrived. Check both dates.')] : [])); };
+    setTimeout(check, 0);
+    return [
+      F('plant_no', 'PLANT NUMBER (ON THE NAMEPLATE) *', { ph: 'For example ABT-C-75-028', cap: 'upper' }),
+      sizePicker('plant_model', 'WHICH CHUGG SIZE? *'),
+      cols(DF('unload_date', 'DATE THE PLANT ARRIVED AT SITE *', { onChange: check }), DF('install_date', 'DATE IT WAS INSTALLED *', { onChange: check })),
+      warn,
+      rowPhotos('Plant', 'Take the whole plant so the plant number can be read. You can add a close-up of the number as a second photo.', true, 'PHOTO OF THE PLANT'),
+      rowPhotos('Plant location', 'Step back and take where the plant stands, with the way in.', true, 'PHOTO OF WHERE IT STANDS'),
+    ];
+  };
 
   // ---------------------------------------------------------------- the 11 steps
   const STEP_FN = () => ({ basics: step1, people: step2, site: step3, situation: step4, waste: step5, profile: step6, space: step7,
     photos: step8, rec: step9, followup: step10, check: step11, install: stepInstall, hour: stepHour, training: stepTraining,
-    complaint: stepComplaint, wastegas: stepWasteGas, checks: stepChecks, action: stepAction });
+    complaint: stepComplaint, wastegas: stepWasteGas, checks: stepChecks, action: stepAction, iplant: stepIPlant, ichecklist: stepIChecklist });
   function renderStep(keep) {
     const n = S.step, last = LAST(), dark = n === last;
     fieldRegs.clear(); S.onDerived = null; SV.after = null; S.dirtyRender = false; S.onName = null; S.onCustName = null;
     const [stepTitle, hint, key] = STEPS()[n];
     const prog = h('div', { class: 'progress', 'aria-hidden': 'true' }, STEPS().map((_, i) => h('i', { class: i <= n ? 'on' : '' })));
+    const inst = isInstR();
+    const where = inst ? (instSec(n) === 1 ? `Section 1 of 3 · step ${n + 1} of 3` : `Section ${instSec(n)} of 3`) : `Step ${n + 1} of ${STEPS().length}`;
     const header = [
-      h('div', { class: 'row between' }, tag([typeShort(R.report_type), true], [`Step ${n + 1} of ${STEPS().length}`, false]),
+      h('div', { class: 'row between' }, tag([typeShort(R.report_type), true], [where, false]),
         h('div', { class: 'row', style: 'gap:8px' }, h('span', { id: 'saved', class: 'muted', style: 'font-size:11px' }, 'Saved'),
-          h('button', { type: 'button', class: 'chip outline tiny stepsbtn', 'aria-haspopup': 'dialog', onclick: openStepsMenu }, '☰ Steps')), prog),
+          h('button', { type: 'button', class: 'chip outline tiny stepsbtn', 'aria-haspopup': 'dialog', onclick: openStepsMenu }, '☰ Steps')), inst ? null : prog),
+      inst ? instTabs(n) : null,
+      inst && instSec(n) === 1 ? h('div', { class: 'progress', 'aria-hidden': 'true' }, [0, 1, 2].map((i) => h('i', { class: i <= n ? 'on' : '' }))) : null,
       ...title(stepTitle, hint),
       h('div', { id: 'presence', class: 'presence' }),
     ];
@@ -1076,7 +1453,7 @@
     const footer = [btn('Home', '', goHome, { fixed: true, w: 84 })];
     if (n) footer.push(btn('Back', '', () => goStep(n - 1), { fixed: true, w: 84 }));
     if (n === last) footer.push(sendButton());
-    else footer.push(btn(n === last - 1 ? 'Check' : 'Next', 'primary', tryNext));
+    else footer.push(btn(inst ? (instSec(n + 1) !== instSec(n) ? `Next: ${INST_SEC_NAMES[instSec(n + 1)]}` : 'Next') : n === last - 1 ? 'Check' : 'Next', 'primary', tryNext));
     screen({ dark, header, body, footer, size: 'full', aside: n === last ? reportOverview({ dark: true }) : stepNav() }, keep);
     updatePresence();
     setSaveState(Object.keys(SV.pending).length ? 'saving' : 'saved');
@@ -1093,9 +1470,12 @@
     close = () => { const x = document.querySelector('.modal-wrap .modal-x') || document.querySelector('.modal-wrap button'); if (x) x.click(); };
     await p;
   }
-  async function goStep(n) { await flush().catch(() => {}); location.hash = `#/r/${R.id}/${n + 1}`; }
+  async function goStep(n) { await flush().catch(() => {}); if (!(await instGate(n))) return; location.hash = `#/r/${R.id}/${n + 1}`; }
   async function tryNext() {
     try { await flush(); await pullRemote(); } catch { /* offline: continue with local view */ }
+    if (isInstR()) {   // installation: within a section, carry on; into the next section, everything before must be complete
+      if (instSec(S.step + 1) !== instSec(S.step)) { if (await instGate(S.step + 1)) location.hash = `#/r/${R.id}/${S.step + 2}`; return; }
+    }
     const here = R.missing.filter(([, st]) => st === S.step);
     if (here.length && !(await modal({
       title: 'Some required fields are empty', icon: 'warn', tone: 'warn',
@@ -1127,17 +1507,21 @@
       cols(DF('visit_date', 'DATE OF VISIT *', { onChange: check }), DF('report_date', 'REPORT DATE *', { onChange: check })),
       warn,
       isPostR() ? DF('end_date', 'LAST DAY OF VISIT (ONLY IF MORE THAN ONE DAY)', { clear: true }) : null,
-      DF('prev_visit', 'PREVIOUS VISIT (IF ANY)', { clear: true }),
+      isInstR() ? installersField() : DF('prev_visit', 'PREVIOUS VISIT (IF ANY)', { clear: true }),
       F('address', 'ADDRESS *', { ph: 'Street, area, city', multi: true, spell: true }),
+      isInstR() ? F('site_code', "CUSTOMER'S SITE CODE (ONLY IF THEY HAVE ONE)", { ph: 'For example BG065', cap: 'upper' }) : null,
+      isInstR() ? h('div', { class: 'notice', style: 'margin:0' }, 'Section 1 of 3: CHUGG details. Fill in these three pages. The checklist opens after that.') : null,
     ];
   }
   function step2() {
+    const lead = isInstR() ? h('div', { class: 'notice', style: 'margin:0' }, 'Person 1 is the main contact at the site. The report is emailed to them. Add anyone else who looks after the plant.') : null;
     const out = R.people.map((p, i) => h('div', { class: 'card' }, h('div', { class: 'pad stack' },
-      h('div', { class: 'row between' }, h('span', { class: 'muted', style: 'font-size:11px;font-weight:700;letter-spacing:.04em' }, `PERSON ${i + 1}`),
+      h('div', { class: 'row between' }, h('span', { class: 'muted', style: 'font-size:11px;font-weight:700;letter-spacing:.04em' }, isInstR() && !i ? 'PERSON 1 · MAIN CONTACT AT THE SITE' : `PERSON ${i + 1}`),
         i ? dangerChip('Remove', () => { R.people.splice(i, 1); setField('people', R.people); renderStep(true); }) : null),
       PF(i, 'name', 'NAME *', 'Full name'),
       group('DESIGNATION', pickOne(S.meta.designations, () => R.people[i].designation, (v) => { R.people[i].designation = v; setField('people', R.people); }, { small: true, cap: 'words', ph: 'Type the designation', label: 'Designation' })),
       PF(i, 'contact', 'CONTACT NUMBER *', '10-digit mobile', { inputmode: 'tel', type: 'tel' }), PF(i, 'email', i ? 'EMAIL' : 'EMAIL * (THE REPORT IS EMAILED HERE)', 'name@company.com', { type: 'email', inputmode: 'email' }))));
+    if (lead) out.unshift(lead);
     out.push(btn('+ Add another person', '', () => { if (R.people.length >= 10) return; R.people.push({ name: '', designation: '', contact: '', email: '' }); setField('people', R.people); renderStep(true); }));
     fieldRegs.set('people', { el: document.createElement('i'), sync() { /* structural: re-rendered */ } });
     return out;
@@ -1380,7 +1764,7 @@
   function step8() {
     const input = h('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp,image/heic,image/heif', multiple: true, class: 'hidden', onchange: () => { const f = input.files; if (f && f.length) uploadPhotos(f).then(() => { input.value = ''; }); } });
     const [bw, bh] = S.meta.photo_box;
-    const tile = h('label', { class: 'addphoto', style: `aspect-ratio:${bw} / ${bh}` }, h('b', null, '+'), 'Add photos', input);
+    const tile = h('div', { class: 'addphoto', style: `aspect-ratio:${bw} / ${bh}` }, h('b', null, '+'), 'Add photos', photoButtons((f) => uploadPhotos(f), { multiple: true }));
     // the hour metre photo is managed on its own step
     const shown = R.photos.map((p, i) => [p, i]).filter(([p]) => p.tag !== S.meta.hour_tag);
     const grid = h('div', { class: 'photos' }, shown.map(([p, i]) => photoCell(p, i)), tile);
@@ -1429,10 +1813,27 @@
 
   // ---------------------------------------------------------------- testing: fill a step (or the whole report) with sample data
   // Shown while testing is on (Settings, Testing). Sample customers start with "TEST" so they are easy to spot.
-  const testOn = () => isAdmin() && LS.get('avris.testmode') === '1';   // master login only, off unless turned on
-  // No made-up contacts: a test only uses the admin's own test number and email (Master login, Testing), if set.
-  const testMobile = () => LS.get('avris.test.mobile') || '';
-  const testEmail = () => LS.get('avris.test.email') || '';
+  // The testing switch is set by Bharath V (master login) and kept in the Google script, so it applies to every device:
+  // employees see the test buttons exactly when the master has turned testing on. Each device keeps the last known state.
+  const testOn = () => LS.get('avris.testmode.all') === '1';
+  // No made-up contacts: tests use the test number and email set in the master login (shared), or your own.
+  const testMobile = () => LS.get('avris.test.mobile') || LS.get('avris.test.all.mobile') || '';
+  const testEmail = () => LS.get('avris.test.email') || LS.get('avris.test.all.email') || '';
+  function applyTestState(st) {
+    if (!st) return;
+    const was = testOn();
+    LS.set('avris.testmode.all', st.on ? '1' : '0');
+    LS.set('avris.test.all.mobile', st.mobile || ''); LS.set('avris.test.all.email', st.email || '');
+    LS.set('avris.test.all.info', JSON.stringify({ by: st.by || '', at: st.at || '' }));
+    if (was !== testOn() && S.screen === 'step' && R) renderStep(true);
+  }
+  // Ask the register for the testing switch (once per session, and again on Home)
+  async function refreshTestState(force) {
+    if (!window.AvrisCloud || !window.AvrisCloud.enabled()) return;
+    if (S.testChecked && !force) return;
+    S.testChecked = true;
+    try { const p = await window.AvrisCloud.ping(); S.scriptProto = Number(p.protocol) || 1; if (p.test) applyTestState(p.test); } catch { /* offline: keep the last known state */ }
+  }
   // The first person met with a name: the customer contact that the sign-off and messages use.
   const firstContact = () => (R.people || []).find((x) => String(x.name || '').trim()) || null;
   // Sign-off details taken from the customer details (people met); test values only where those are empty.
@@ -1497,13 +1898,28 @@
       complaint: { install_date: daysAgo(240), commission_date: daysAgo(210), visit_reason: pick(M.visit_reasons, 1), problem: 'Low gas production reported by the kitchen team.',
         complaint_date: daysAgo(3), complaint_by: (firstContact() || {}).name || 'TEST Contact', complaint_mobile: (firstContact() || {}).contact || testMobile(), plant_model: 'CHUGG 150', serial_no: 'CH150-TEST-0042' },
       wastegas: { bins_count: '4', bin_kg: '10', waste_kg: '40', gas_flame: pick(M.gas_flame, 1), gas_note: 'Flame is yellow at the edges.', gas_hrs: '1', gas_min: '30' },
-      checks: Object.fromEntries((M.checks || []).flatMap(([k, , opts]) => (k === 'chk_crusher' ? [[k, 'Not working'], [k + '_note', 'Blade jammed with bones.']] : [[k, k === 'chk_leak' ? 'No' : opts[0]]]))),
+      checks: { ...Object.fromEntries((M.checks || []).flatMap(([k, , opts]) => (k === 'chk_crusher' ? [[k, 'Not working'], [k + '_note', 'Blade jammed with bones.']] : [[k, k === 'chk_leak' ? 'No' : opts[0]]]))), ph_paper: '7', ph_iot: '7.2' },
       action: { root_cause: 'Bones in the feed jammed the crusher.', action_pick: (M.actions || []).slice(0, 2), action_text: 'Advised staff to keep bones out of the feed.' },
       training: { staff_trained: 'Yes', trained_count: '4', manual_handed: 'Yes', safety_brief: 'Yes' },
       followup: { followup: 'Yes', followup_when: pick(M.when_opts, 1), remarks: 'Test remark for the AVRIS team.' },
       check: { prepared_by: R.prepared_by || ID.name || 'Test User', prepared_sig: [], prepared_sig_img: testSig(R.prepared_by || ID.name || 'AVRIS'),
         ...custFromPeople(), cust_sig: [], cust_sig_img: testSig((firstContact() || {}).name || 'TEST Contact') },
     };
+    if (isInstR()) {
+      const ic = {};
+      (M.inst_checks || []).forEach(([k, , , kind]) => { if (kind !== 'reading') ic[`ic_${k}`] = 'Yes'; });
+      (M.inst_stickers || []).forEach(([k]) => { ic[`st_${k}`] = 'Yes'; ic[`st_${k}_spot`] = k === 'qr' || k === 'contact' ? 'Control panel' : 'Digester tank'; });
+      Object.assign(T, {
+        basics: { customer: 'TEST Victory Sports Foundation', address: 'Chennai Higher Secondary School, Raja Lakshmi Nagar, Velachery, Chennai 600042',
+          visit_date: todayDmy(), report_date: todayDmy(), installers: [ID.name && !isMasterName(ID.name) ? capWords(ID.name) : pick(M.inst_installers), pick(M.inst_installers, 2)].filter((v, i, a) => v && a.indexOf(v) === i) },
+        iplant: { plant_no: 'ABT-C-75-TEST', plant_model: 'CHUGG 75', unload_date: daysAgo(5), install_date: todayDmy() },
+        people: { people: [{ name: 'TEST Contact', designation: 'Head Master', contact: testMobile(), email: testEmail() }] },
+        ichecklist: { ...ic, ic_hardness_val: '225', ic_hardness_source: 'Borewell', ic_hardness_method: 'Test strip', ic_chlorine_val: '0', ic_chlorine_method: 'Test strip',
+          ic_cowdung_qty: '200', ic_iot_mail: testEmail() || 'test@avristech.com', st_contact_ok: 'Yes', st_qr_ok: 'Yes',
+          sop_ans: 'Yes', sop_to: (firstContact() || {}).name || 'TEST Contact', sop_desig: 'Head Master', sop_copy: 'Printed copy given',
+          followup: 'No', mat_pick: ['lime', 'bpump', 'sensor', 'controller', 'logbook', 'indicator'], mat_lime: '40', mat_bpump: '1', mat_sensor: '1', mat_controller: '1', mat_logbook: '1', mat_indicator: '1' },
+      });
+    }
     return T[key] || {};
   }
   async function testContacts() {   // once: where the test WhatsApp message and email should go
@@ -1534,13 +1950,22 @@
     }
     const ex = (R.examples || []).filter((k) => ((S.meta.examples || {})[k] || [])[2] !== key);
     if (ex.length !== (R.examples || []).length) setField('examples', ex);
-    if (!touched && key !== 'photos' && key !== 'hour') toast('Nothing to fill on this step: every field already has a value.');
+    if (!touched && key !== 'photos' && key !== 'hour' && key !== 'iplant' && key !== 'ichecklist') toast('Nothing to fill on this step: every field already has a value.');
     await flush();
     if (key === 'photos' && !R.photos.some((x) => x.tag !== S.meta.hour_tag)) {
       await testUpload('PLANT SPOT', 95, 'Plant spot', 'Proposed plant spot near the service entrance');
       await testUpload('KITCHEN', 30, 'Kitchen', 'Main kitchen wash area');
     }
     if (key === 'hour' && !R.photos.some((x) => x.tag === S.meta.hour_tag)) await testUpload('1250.5 HRS', 210, S.meta.hour_tag, 'Hour metre reading');
+    if (isInstR() && key === 'iplant') {
+      if (!hasTag('Plant')) await testUpload('PLANT ABT-C-75', 95, 'Plant');
+      if (!hasTag('Plant location')) await testUpload('PLANT LOCATION', 40, 'Plant location');
+    }
+    if (isInstR() && key === 'ichecklist') {   // one photo for every row that needs one, if it has none yet
+      for (const [k, n, , kind] of S.meta.inst_checks || []) if ((kind === 'reading' || R[`ic_${k}`] === 'Yes') && !hasTag(`Row ${n}`)) await testUpload(`ROW ${n}`, 20 + n * 9, `Row ${n}`);
+      for (const [k, n] of S.meta.inst_stickers || []) if (R[`st_${k}`] === 'Yes' && !hasTag(`Row ${n}`)) await testUpload(`STICKER ${n}`, 110, `Row ${n}`);
+      if (!hasTag('Row 28')) await testUpload('MATERIALS', 300, 'Row 28');
+    }
   }
   async function runTest(job, done) {
     if (S.testBusy) return;
@@ -1561,10 +1986,11 @@
     return h('div', { class: 'testbar' },
       h('span', { class: 'tl' }, 'TESTING'),
       h('div', { class: 'row', style: 'flex-wrap:wrap;gap:6px' },
-        h('button', { type: 'button', class: 'chip', onclick: () => runTest(() => testFill(key), () => { renderStep(true); toast('Step filled with test data', 'ok'); }) }, 'Fill this step'),
+        h('button', { type: 'button', class: 'chip', onclick: () => runTest(() => testFill(key), () => { renderStep(true); toast('Step filled with test data', 'ok'); }) }, isInstR() && instSec(S.step) > 1 ? 'Fill this section' : 'Fill this step'),
+        isInstR() && instSec(S.step) === 1 ? h('button', { type: 'button', class: 'chip', onclick: () => runTest(async () => { for (const k of ['basics', 'iplant', 'people']) await testFill(k); }, () => { renderStep(true); toast('Section 1 filled with test data', 'ok'); }) }, 'Fill whole section') : null,
         h('button', { type: 'button', class: 'chip', onclick: () => runTest(async () => { for (const [, , k] of STEPS()) await testFill(k); },
           () => { if (last) renderStep(true); else location.hash = `#/r/${R.id}/${LAST() + 1}`; toast('Whole report filled. Now preview it.', 'ok'); }) }, 'Fill whole report'),
-        h('span', { class: 'hint', style: 'margin:0' }, 'Fills empty fields only. The preview is still required.')));
+        h('span', { class: 'hint', style: 'margin:0' }, 'Fills empty fields only. The preview is still required. Testing is switched on by ' + MASTER_NAME + ' for everyone.')));
   }
 
   // ---------------------------------------------------------------- post-installation steps
@@ -1736,12 +2162,14 @@
       sizeFrame(hf, img);
       photoEl = h('div', { class: 'photo' },
         hf,
-        h('div', { class: 'row', style: 'margin-top:8px;flex-wrap:wrap' }, h('label', { class: 'chip outline', style: 'cursor:pointer' }, 'Change photo', input),
+        h('span', { class: 'tl', style: 'display:block;margin-top:8px' }, 'CHANGE PHOTO'),
+        photoButtons((f) => uploadPhotos([f[0]], S.meta.hour_tag)),
+        h('div', { class: 'row', style: 'margin-top:8px;flex-wrap:wrap' },
           dangerChip('Remove', async () => {
             try { await api('DELETE', `/api/reports/${R.id}/photos/${hp.file}`); const report = await loadReport(R.id); R.photos = report.photos; R.missing = report.missing; R.version = report.version; renderStep(true); }
             catch (e) { toast(e.message, 'err'); }
           })));
-    } else photoEl = h('label', { class: 'addphoto', style: `aspect-ratio:${bw} / ${bh}` }, h('b', null, '+'), 'Add a photo of the meter', h('span', { class: 'hint', style: 'margin:0' }, 'Camera or gallery'), input);
+    } else photoEl = h('div', { class: 'addphoto', style: `aspect-ratio:${bw} / ${bh}` }, h('b', null, '+'), 'Add a photo of the meter', photoButtons((f) => uploadPhotos([f[0]], S.meta.hour_tag), { primary: true }));
     // Photos not allowed on site: make an image of the typed reading instead (needs all 7 digits).
     const noPhoto = h('div', { class: 'nophoto' });
     const paintNoPhoto = () => {
@@ -1946,21 +2374,27 @@
       mobileHint.textContent = !R.cust_mobile ? 'The approval message goes to this number on WhatsApp.' : /^[6-9]\d{9}$/.test(d) ? `WhatsApp: +91 ${d.slice(0, 5)} ${d.slice(5)}` : 'Type a 10-digit mobile number.';
     };
     paintMobile();
+    const role = () => (R.cust_role === 'User' ? 'User' : 'Customer');
+    const roleChips = group('WHO IS SIGNING FOR THE SITE? *', chips(S.meta.cust_roles || ['Customer', 'User'], 'cust_role', { onChange: (s) => { if (!s) renderStep(true); } }));
+    if (!R.cust_role) setField('cust_role', 'Customer');
     const cust = h('div', { class: 'card custcard' }, h('div', { class: 'pad stack' },
-      h('span', { class: 'tl' }, 'CUSTOMER SIGN-OFF'),
+      h('span', { class: 'tl' }, `${role().toUpperCase()} SIGN-OFF`),
+      roleChips,
+      h('p', { class: 'hint', style: 'margin:0' }, role() === 'User' ? 'User: the person who runs the plant every day, for example the head master, kitchen supervisor or watchman. The report prints USER above their signature.' : 'Customer: the person who approves for the customer, for example the owner or manager. The report prints CUSTOMER above their signature.'),
       h('p', { class: 'hint', style: 'margin:0' }, 'Filled in from the customer details (people met). The customer checks the report and signs. The WhatsApp message and the email go to the mobile and email below.'),
       fillFrom,
-      F('cust_name', 'APPROVED BY: CUSTOMER NAME *', { ph: 'Full name of the person approving', onInput: () => { if (S.onCustName) S.onCustName(); } }),
+      F('cust_name', `APPROVED BY: ${role().toUpperCase()} NAME *`, { ph: 'Full name of the person approving', onInput: () => { if (S.onCustName) S.onCustName(); } }),
       F('cust_designation', 'DESIGNATION * (TYPE IT IN)', { ph: 'e.g. Facility manager', cap: 'words' }),
       F('cust_mobile', 'MOBILE NUMBER (WHATSAPP) *', { ph: '+91 98765 43210', type: 'tel', inputmode: 'tel', onInput: paintMobile }), mobileHint,
       F('cust_email', 'EMAIL *', { ph: 'name@company.com', type: 'email', inputmode: 'email' }),
       h('p', { class: 'hint', style: 'margin:-6px 0 0' }, `The report is emailed here, with ${S.meta.cc_email} always in Cc.`),
-      group('CUSTOMER SIGNATURE *', csig)));
+      group(`${role().toUpperCase()} SIGNATURE *`, csig)));
     const exports = h('div', { class: 'row' }, ['pdf', 'docx', 'csv', 'zip'].map((k) => btn({ pdf: 'PDF', docx: 'Word', csv: 'CSV', zip: 'All files' }[k], '', () => download(`/api/reports/${R.id}/export/${k}`, k.toUpperCase()), { small: true })));
     return [warn, h('div', { class: 'only-narrow' }, reportOverview({ dark: true })),
       h('div', { class: 'subhead' }, 'AVRIS'),
-      F('prepared_by', 'PREPARED BY *', { ph: 'Your name', onInput: () => { if (S.onName) S.onName(); } }), group('SIGNATURE *', sig),
-      h('div', { class: 'subhead' }, 'CUSTOMER'),
+      isInstR() ? h('div', { class: 'notice', style: 'margin:0' }, 'Section 3 of 3: Sign-off. You sign for AVRIS. Someone from the site signs. Then check the preview and generate the report.') : null,
+      F('prepared_by', isInstR() ? 'YOUR NAME (YOU SIGN FOR AVRIS) *' : 'PREPARED BY *', { ph: 'Your name', onInput: () => { if (S.onName) S.onName(); } }), group('SIGNATURE *', sig),
+      h('div', { class: 'subhead' }, role() === 'User' ? 'USER' : 'CUSTOMER'),
       cust,
       h('div', { class: 'subhead' }, 'PREVIEW'),
       pv,
@@ -2599,6 +3033,7 @@
   try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch { /* optional */ }
   window.AvrisLocal.warm().catch(() => {});
   window.AvrisLocal.purgeTrash().catch(() => {});
+  window.__avrisState = () => ({ R, S });   // read-only look at the current screen state, for automated tests
   route();
   flushOutboxes();
 })();

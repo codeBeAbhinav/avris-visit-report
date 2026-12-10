@@ -81,3 +81,13 @@ What changes:
 2. Check the line `const ADMIN_PASSWORD = '...'`. This is the master login password. Change it to your own if you like (at least 8 characters), and keep it private.
 3. Save. Choose Deploy, Manage deployments, the pencil icon, Version: New version, Deploy. The URL stays the same.
 4. In the app: Profile, Master login, type the password. The register list should appear.
+
+## 8. Update for installation reports and the shared testing switch (December 2026, protocol 5)
+
+1. Open the script, select everything in Code.gs and paste the new `cloud/Code.gs` over it. Keep your own `ADMIN_PASSWORD` line if you changed it.
+2. Save. Choose Deploy, Manage deployments, the pencil icon, Version: New version, Deploy. The URL stays the same.
+3. In the app: sign in as Bharath V, open the master tools and press Test connection. It should say script version 5.
+
+What changes:
+- Installation reports are numbered `Avris/CHUGG/I.R/001/26-27`, with their own counter. Their Drive folders start with `IR`. Until the script is updated, installation reports can be filled in and previewed but not generated.
+- The testing switch is kept in the script. When Bharath V turns testing on or off, every device (employees too) shows or hides the test buttons the next time it opens the tool or the home screen.

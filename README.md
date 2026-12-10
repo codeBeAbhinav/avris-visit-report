@@ -163,3 +163,25 @@ The post-installation report now follows AVRIS/INST/R03 row for row (28 rows, sa
 **Photos and signatures**
 - Upright photos print in an upright 3:4 frame (244 × 325 pt); landscape photos keep the 4:3 frame.
 - Signatures: **Full screen** turns the whole phone into the signing area (Undo, Clear, Done; sign above the line). The ink is trimmed and fitted into the signature box. The small box draws smoother lines and has Undo.
+
+## Installation report, camera and gallery, access (10 December 2026)
+
+**Three report types.** New report asks: **Pre-installation**, **Installation** or **Post-installation**. Anyone signed in can start any of them. Home filters by type; cards show PRE, INSTALL or POST.
+
+**Installation report** (form AVRIS/INST/R01, numbered `Avris/CHUGG/I.R/NNN/FY` with its own counter) has three sections, shown as tabs at the top of every step:
+1. **CHUGG details**: Visit and team (who installed it, customer, address, site code), The plant (plant number, CHUGG size, date it arrived, date installed, photo of the plant and of where it stands), People at the site.
+2. **Checklist**: one page with rows 10 to 28, each asked as a plain question. Every row opens and closes (Open all, Close all, Close the finished ones); a bar at the top jumps to Water, Gas line, Equipment, Stickers and Handing over. Rows 10 to 21 and the four stickers (rows 22 to 25: CHUGG logo, AVRIS logo, Contact us, QR code for complaints) need photo proof: one or two photos each. Row 28 (materials) needs a photo of the items.
+3. **Sign-off**: you sign for AVRIS; someone from the site signs as **Customer** or **User** (the person who runs the plant). Then preview and generate.
+
+A section opens only when every section before it is complete; trying earlier shows what is still missing, with a link to each item. The printed report keeps the paper form's wording row for row, then a Photo record with every photo numbered and captioned, then the signatures. Preview, PDF, Word, CSV and All files work as for the other types, page by page on A4. Code: `INST_*`, `inst_missing` and `_inst_pages` in `src/py/avris_core.py`; `stepIPlant`, `stepIChecklist`, `instGate` and `instTabs` in `src/app.js`.
+
+**Camera and gallery everywhere.** Every place a photo is added (pre-installation photos, the hour metre, every installation row) has two buttons: **Take photo** opens the rear camera, **Gallery** opens the photo library (several at once where allowed). Both work on iPhone and Android (`photoButtons` in `src/app.js`).
+
+**Customer or User.** The sign-off on all three report types asks who is signing for the site. The report prints CUSTOMER or USER above that signature (`cust_role`).
+
+**Access.**
+- Sign in as **Bharath V** (master, with the password) or as an **Employee** (a name). The profile button on Home says which: "Name · EMPLOYEE" or "★ Bharath V · MASTER".
+- **Employee profile** lists what an employee can do (start any report, fill in, preview, generate, send, download, back up), what needs Bharath V (reopen or delete completed reports, the testing switch, the register and Drive folder, extra email addresses), whether testing is on, and a count of the employee's reports by type with links to each list.
+- **Master tools** start with Access at a glance (the same two lists), then **Testing (for every device)**: one switch kept in the Google script, so every device, employees included, shows or hides the test buttons. Test contacts are shared the same way.
+
+**Google script, protocol 5.** Needed for installation numbers and the shared testing switch: `cloud/SETUP.md`, step 8. Until it is updated, installation reports can be filled in and previewed but not generated, and the testing switch cannot be changed.

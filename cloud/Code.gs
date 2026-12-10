@@ -3,7 +3,9 @@
  *
  * What this does
  *   1. Issues the next report number, one shared counter per report type per financial year:
- *      pre-installation Avris/CHUGG/S.A/NNN/FY, post-installation Avris/CHUGG/P.I/NNN/FY.
+ *      pre-installation Avris/CHUGG/S.A/NNN/FY, post-installation Avris/CHUGG/P.I/NNN/FY,
+ *      installation Avris/CHUGG/I.R/NNN/FY.
+ *   8. Keeps the testing switch (set by the master login) so every device shows or hides the test buttons together.
  *   2. Files each generated report in Drive: AVRIS Visit Reports / <FY> / <NNN - Customer> /
  *      (PDF, Word, CSV, report data, and a Photos folder).
  *   3. Keeps a register in Google Sheets (one row per report, plus a Numbers log).
@@ -32,10 +34,11 @@ const SHEET_NAME = 'AVRIS Visit Report Register';
 const TZ = 'Asia/Kolkata';
 const PREFIX = 'Avris/CHUGG/S.A/';      // pre-installation
 const PREFIX_PI = 'Avris/CHUGG/P.I/';   // post-installation
-const PROTOCOL = 4;
+const PREFIX_IR = 'Avris/CHUGG/I.R/';   // installation report
+const PROTOCOL = 5;   // 5: installation reports (I.R numbers) and the shared testing switch
 // Master login in the app. Change it here, then Deploy, Manage deployments, edit, New version, Deploy.
 // The app never stores it; it is checked here on every master-login request.
-const ADMIN_PASSWORD = '';   // set the real password in the live script only; never commit it
+const ADMIN_PASSWORD = '';   // set the real password in the live script only
 // Copied (Cc) on every report email, whatever the app sends.
 const CRM_EMAIL = 'service@avristech.com';   // the Cc address (named CRM_EMAIL for older copies)
 
@@ -92,6 +95,7 @@ function doPost(e) {
       case 'notify': return json_(opNotify_(req));
       case 'admin': return json_(opAdmin_(req));
       case 'admin_list': return json_(opAdminList_(req));
+      case 'set_test': return json_(opSetTest_(req));
       default: throw new Error('Unknown request.');
     }
   } catch (err) {
@@ -108,7 +112,7 @@ function opPing_() {
     try { mail = 'ok, ' + MailApp.getRemainingDailyQuota() + ' left today'; } catch (e) { mail = 'no permission: ' + e.message; }
     const hs = hourSheet_(s);
     return { ok: true, protocol: PROTOCOL, folder_url: s.root.getUrl(), sheet_url: s.ss.getUrl(), fy: fy, last_issued: lastSeq_(s, fy, PREFIX),
-      last_issued_post: lastSeq_(s, fy, PREFIX_PI), hour_sheet_url: s.ss.getUrl() + '#gid=' + hs.getSheetId(),
+      last_issued_post: lastSeq_(s, fy, PREFIX_PI), last_issued_inst: lastSeq_(s, fy, PREFIX_IR), test: testState_(), hour_sheet_url: s.ss.getUrl() + '#gid=' + hs.getSheetId(),
       email_domains: ALLOW_ANY_RECIPIENT ? [] : EMAIL_DOMAINS, email: mail };
   });
 }
@@ -124,9 +128,9 @@ function opIssue_(req) {
       if (String(rows[i][3]) === draft) return { ok: true, number: String(rows[i][0]), seq: Number(rows[i][1]), fy: String(rows[i][2]), existing: true };
     }
     const fy = fyLabel_(new Date());
-    const post = req.type === 'post';
-    const prefix = post ? PREFIX_PI : PREFIX;
-    const ckey = (post ? 'counter:PI:' : 'counter:') + fy;
+    const post = req.type === 'post', inst = req.type === 'inst';
+    const prefix = inst ? PREFIX_IR : post ? PREFIX_PI : PREFIX;
+    const ckey = (inst ? 'counter:IR:' : post ? 'counter:PI:' : 'counter:') + fy;
     const props = PropertiesService.getScriptProperties();
     const seq = Math.max(lastSeq_(s, fy, prefix), Number(props.getProperty(ckey) || 0)) + 1;
     const number = prefix + pad_(seq, 3) + '/' + fy;
@@ -142,7 +146,7 @@ function opBegin_(req) {
     const s = ensure_();
     const hit = findNumber_(s, req.number);
     const fy = String(hit.row[2]), seq = Number(hit.row[1]);
-    const want = (String(req.number).indexOf(PREFIX_PI) === 0 ? 'PI ' : '') + pad_(seq, 3) + ' - ' + (clean_(req.customer, 60) || 'Untitled');
+    const want = (String(req.number).indexOf(PREFIX_PI) === 0 ? 'PI ' : String(req.number).indexOf(PREFIX_IR) === 0 ? 'IR ' : '') + pad_(seq, 3) + ' - ' + (clean_(req.customer, 60) || 'Untitled');
     let folder = null;
     const fid = String(hit.row[6] || '');
     if (fid) { try { folder = DriveApp.getFolderById(fid); } catch (e) { folder = null; } }
@@ -352,6 +356,22 @@ function opAdmin_(req) {
   const s = ensure_();
   return { ok: true, sheet_url: s.ss.getUrl(), folder_url: s.root.getUrl(), hour_sheet_url: s.ss.getUrl() + '#gid=' + hourSheet_(s).getSheetId() };
 }
+/** The testing switch, shared by every device. Employees read it with ping; only the master login can change it. */
+function testState_() {
+  const p = PropertiesService.getScriptProperties();
+  return { on: p.getProperty('TEST_MODE') === '1', mobile: p.getProperty('TEST_MOBILE') || '', email: p.getProperty('TEST_EMAIL') || '',
+    by: p.getProperty('TEST_BY') || '', at: p.getProperty('TEST_AT') || '' };
+}
+function opSetTest_(req) {
+  adminOk_(req);
+  const p = PropertiesService.getScriptProperties();
+  p.setProperty('TEST_MODE', req.on ? '1' : '0');
+  if (req.mobile !== undefined) p.setProperty('TEST_MOBILE', String(req.mobile || '').replace(/\D/g, '').slice(-10));
+  if (req.email !== undefined) p.setProperty('TEST_EMAIL', clean_(String(req.email || '').toLowerCase(), 120));
+  p.setProperty('TEST_BY', 'Bharath V'); p.setProperty('TEST_AT', stamp_(new Date()));
+  return { ok: true, test: testState_() };
+}
+
 /** Every row of the register (Reports tab), newest first, for the app's admin screen. */
 function opAdminList_(req) {
   adminOk_(req);

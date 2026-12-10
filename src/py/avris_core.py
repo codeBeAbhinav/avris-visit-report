@@ -62,9 +62,9 @@ PHOTO_TAGS = ["Plant spot", "Kitchen", "Waste", "Route", "Hour metre", "Other"]
 HOUR_TAG = "Hour metre"
 
 # Report types. A report without a type (made before November 2026) is a pre-installation report.
-PRE, POST = "Pre-installation", "Post-installation"
-REPORT_TYPES = [PRE, POST]
-PREFIXES = {PRE: "Avris/CHUGG/S.A/", POST: "Avris/CHUGG/P.I/"}
+PRE, POST, INST = "Pre-installation", "Post-installation", "Installation"
+REPORT_TYPES = [PRE, POST, INST]
+PREFIXES = {PRE: "Avris/CHUGG/S.A/", POST: "Avris/CHUGG/P.I/", INST: "Avris/CHUGG/I.R/"}
 
 # Tap-to-pick options (stored as the label shown, so the report prints exactly what was tapped)
 DESIGNATIONS = ["Owner", "Manager", "Chef", "Facility manager", "Admin", "Purchase", "Supervisor"]
@@ -75,6 +75,7 @@ ROUTE_OPTS = ["Level", "Ramp", "Steps", "Lift", "Narrow passage", "Trolley possi
 WHEN_OPTS = ["This week", "Within 2 weeks", "Within a month"]
 INSTALL_LOCATIONS = ["Kitchen backyard", "Basement", "Terrace", "Service area", "Parking area"]
 YES_NO = ["Yes", "No"]
+CUST_ROLES = ["Customer", "User"]   # who signs off: the customer, or the user who runs the plant on site
 
 # Post-installation visit report, as on the paper form AVRIS/INST/R03 (rows 15 to 25 are the plant checks).
 FORM_REF, FORM_REV = "AVRIS/INST/R03", "Rev No / Date: 00"
@@ -125,15 +126,28 @@ STEP_DEFS = {
     "training": ("Training and handover", "Tap Yes or No for each item."),
     "followup": ("Follow-up and remarks", "Is another visit needed?"),
     "check": ("Check and send", "Sign, get the customer to sign, preview, then generate."),
+    "iplant": ("The plant", "Which plant was installed, and when. Add a photo of the plant and of where it stands."),
+    "ichecklist": ("Installation checklist", "Answer every question on this page. Each Yes needs a photo. Tap a question to open or close it."),
 }
+# Installation report steps, in three sections: CHUGG details (1-3), Checklist (4), Sign-off (5).
+INST_TITLES = {"basics": ("Visit and team", "Who installed the plant, on which day, and for which customer."),
+               "people": ("People at the site", "Who should we contact at the site? The first person gets the report by email."),
+               "check": ("Sign-off", "You sign for AVRIS. The customer, or the person who runs the plant, signs for the site. Then check the preview and generate.")}
+INST_SECTIONS = [(1, "CHUGG details", ["basics", "iplant", "people"]), (2, "Checklist", ["ichecklist"]), (3, "Sign-off", ["check"])]
 PRE_KEYS = ["basics", "people", "site", "situation", "waste", "profile", "space", "photos", "rec", "followup", "check"]
 POST_KEYS = ["basics", "complaint", "people", "hour", "wastegas", "checks", "photos", "action", "followup", "check"]
+INST_KEYS = ["basics", "iplant", "people", "ichecklist", "check"]
 STEPS = [STEP_DEFS[k] for k in PRE_KEYS]
 N_STEPS = len(STEPS)
 
 
 def rtype(r):
-    return POST if r.get("report_type") == POST else PRE
+    t = r.get("report_type")
+    return t if t in (POST, INST) else PRE
+
+
+def is_inst(r):
+    return rtype(r) == INST
 
 
 def is_post(r):
@@ -141,11 +155,13 @@ def is_post(r):
 
 
 def step_keys(r):
-    return POST_KEYS if is_post(r) else PRE_KEYS
+    return INST_KEYS if is_inst(r) else POST_KEYS if is_post(r) else PRE_KEYS
 
 
 def steps_for(r):
     """[(title, hint, key)] for this report's type."""
+    if is_inst(r):
+        return [(*INST_TITLES.get(k, STEP_DEFS[k]), k) for k in INST_KEYS]
     return [(*STEP_DEFS[k], k) for k in step_keys(r)]
 
 REC_P1 = ("We recommend to install {size} which can process up to {cap} kg of food waste per day. "
@@ -866,7 +882,7 @@ def fy_label(d):
 
 def new_report(existing_count, report_type=PRE):
     today = date.today()
-    report_type = POST if report_type == POST else PRE
+    report_type = report_type if report_type in (POST, INST) else PRE
     return {
         "id": uuid.uuid4().hex, "status": "draft", "lead_status": "New", "step": 0,
         "updated": datetime.now().isoformat(timespec="seconds"),
@@ -894,8 +910,10 @@ def new_report(existing_count, report_type=PRE):
         "followup": "", "followup_when": "", "remarks": "",
         "prepared_by": "", "prepared_sig": [], "prepared_sig_img": "",
         # customer sign-off
-        "cust_name": "", "cust_designation": "", "cust_mobile": "", "cust_email": "",
+        "cust_role": "Customer", "cust_name": "", "cust_designation": "", "cust_mobile": "", "cust_email": "",
         "cust_sig": [], "cust_sig_img": "",
+        # installation report
+        **inst_fields(),
     }
 
 
@@ -922,7 +940,7 @@ def recommended_size(kg):
 
 def effective_size(r):
     """The size picked, or (pre-installation) the size worked out from the waste per day."""
-    if is_post(r):
+    if is_post(r) or is_inst(r):
         return r.get("plant_model", "")
     return r.get("plant_size", "") or recommended_size(r.get("waste_kg"))
 
@@ -1059,6 +1077,7 @@ def missing(r):
             m.append((label, keys.index(key)))
 
     post = is_post(r)
+    inst = is_inst(r)
     need(r["report_no"].strip(), "Report no.", "basics")
     need(r["customer"].strip(), "Customer name", "basics")
     need(r["visit_date"].strip(), "Date of visit", "basics")
@@ -1068,9 +1087,10 @@ def missing(r):
         need(False, "Report date is before the visit date", "basics")
     need(r["address"].strip(), "Address", "basics")
     p = r["people"][0] if r["people"] else {}
-    need(p.get("name", "").strip(), "Person met: name", "people")
-    need(p.get("contact", "").strip(), "Person met: contact number", "people")
-    need(EMAIL_RE.match(str(p.get("email", "")).strip()), "Person met: email (the report is emailed to the customer)", "people")
+    who = "Main contact at the site" if inst else "Person met"
+    need(p.get("name", "").strip(), f"{who}: name", "people")
+    need(p.get("contact", "").strip(), f"{who}: mobile number", "people")
+    need(EMAIL_RE.match(str(p.get("email", "")).strip()), f"{who}: email (the report is emailed to them)", "people")
     if post:
         need(r.get("visit_reason") or str(r.get("problem", "")).strip(), "Problem in plant / reason for visit", "complaint")
         ed = parse_date(r.get("end_date"))
@@ -1096,6 +1116,8 @@ def missing(r):
         cur, prev = hour_hours(r.get("hour_reading")), hour_hours(pv)
         if cur is not None and prev is not None and cur < prev:
             need(r.get("meter_reset") == "Yes", "Reading is lower than last time: tick Meter reset", "hour")
+    elif inst:
+        inst_missing(r, need)
     else:
         need(r["site_type"], "Type of site", "site")
         need(r["served"].strip(), "People served per day", "site")
@@ -1111,7 +1133,7 @@ def missing(r):
     need(r["waste_kg"].strip(), "Waste per day (kg)", "wastegas" if post else "waste")
     if not post:
         need(r.get("waste_how_pick") or r["waste_how"].strip(), "How the waste figure was found", "waste")
-    need(r["followup"], "Follow-up visit needed", "followup")
+    need(r["followup"], "Follow-up visit needed", "followup")   # installation: row 27, in inst_missing
     if followup_open(r):
         need(r["followup_when"].strip(), "Follow-up: when", "followup")
     need(r["prepared_by"].strip(), "Prepared by: name", "check")
@@ -1283,12 +1305,16 @@ def _dt(s):
     return fmt_date(s) if str(s or "").strip() else "—"
 
 
+def cust_role(r):
+    return "User" if r.get("cust_role") == "User" else "Customer"
+
+
 def _sign_block(r):
     """Prepared by (AVRIS) on the left, the customer's approval on the right."""
     cust_extra = [x for x in (r.get("cust_designation", "").strip(),
                               ("Date: " + fmt_date(r["report_date"])) if str(r.get("report_date", "")).strip() else "") if x]
     return ("sign", [("PREPARED BY (AVRIS)", r["prepared_by"].strip(), r["prepared_sig"], r.get("prepared_sig_img", ""), []),
-                     ("APPROVED BY CUSTOMER", r.get("cust_name", "").strip(), r.get("cust_sig") or [], r.get("cust_sig_img", ""), cust_extra)])
+                     (f"APPROVED BY {cust_role(r).upper()}", r.get("cust_name", "").strip(), r.get("cust_sig") or [], r.get("cust_sig_img", ""), cust_extra)])
 
 
 def _number(pages):
@@ -1356,6 +1382,8 @@ def build_pages(r, view="team"):
     view = "team"
     if is_post(r):
         return _number(_post_pages(r, view))
+    if is_inst(r):
+        return _inst_pages(r, view)   # rows carry the paper form's own numbers
     no, cust = r["report_no"], r["customer"]
     people = _people_lines(r)
     size = effective_size(r)
@@ -1529,6 +1557,306 @@ def _post_pages(r, view):
     return [p1, p2, p3]
 
 
+# ---------------------------------------------------------------- installation report (form AVRIS/INST/R01)
+INST_FORM_REF = "AVRIS/INST/R01"
+INST_ANSWERS = ["Yes", "No", "Not needed"]
+INST_REASONS = ["Will be done on the next visit", "Customer will do it", "Waiting for material", "Not needed at this site"]
+INST_SOURCES = ["Borewell", "Municipal", "RO", "Tanker", "Other"]
+INST_METHODS = ["Test strip", "Test kit", "TDS meter", "Chlorine drops"]
+# key, row, label as on the form, kind ("reading" with unit, or "yn"), what the photo should show
+INST_CHECKS = [
+    ("hardness", 10, "Raw water hardness level (water used for mixing cow dung and food waste crushing)", "reading", "The test strip or kit beside its colour chart, with the reading visible."),
+    ("chlorine", 11, "Raw water residual chlorine level", "reading", "The chlorine test result, with the reading visible."),
+    ("valve", 12, "Valve fixed on holder", "yn", "Close-up of the valve on the gas holder."),
+    ("flexi", 13, "Flexi hose fixed from holder to balloon", "yn", "The hose, with both ends in the frame."),
+    ("pvc", 14, "PVC gas pipe line from balloon to burner with water trap", "yn", "The pipe run, with the water trap in the frame."),
+    ("burner", 15, "Burner installed in kitchen", "yn", "The burner in place in the kitchen."),
+    ("booster", 16, "Booster pump, controller & sensor installed", "yn", "Booster pump, controller and sensor. Use both photos if they do not fit one frame."),
+    ("cowdung", 17, "Initial cow dung charged", "yn", "Cow dung going in, or the inlet right after charging."),
+    ("jacket", 18, "Water jacket filled", "yn", "The water jacket filled to its level."),
+    ("crusher", 19, "Crusher installed", "yn", "The food waste crusher fixed in place."),
+    ("slurry", 20, "Slurry pump installed", "yn", "The slurry pump and its outlet."),
+    ("iot", 21, "IoT device installed. If yes, mail ID to be integrated with IoT", "yn", "The IoT device mounted, with its display on."),
+]
+INST_STICKERS = [
+    ("chugg", 22, "CHUGG logo sticker stuck", "The whole CHUGG logo sticker on the plant, straight on."),
+    ("avris", 23, "AVRIS logo sticker stuck", "The whole AVRIS logo sticker on the plant, straight on."),
+    ("contact", 24, "Contact us information sticker stuck", "The sticker close enough that the phone number can be read."),
+    ("qr", 25, "QR code sticker for service complaints stuck", "The QR code sticker, square and in focus."),
+]
+STICKER_SPOTS = ["Digester tank", "Gas holder", "Control panel", "Crusher", "Wall beside plant", "Other"]
+STICKER_REASONS = ["Did not have the sticker", "Surface was wet or dirty", "Customer asked to wait", "Other reason"]
+SOP_COPY = ["Printed copy given", "Colour print to be sent", "Sent on phone or email", "No copy"]
+INST_PENDING = ["Electrical work", "Plumbing work", "Gas pipe line", "Burner", "IoT set-up", "Booster pump", "Stickers", "Other"]
+INST_MATERIALS = [("lime", "Hydrated lime", "kg"), ("ph", "pH booster", "kg"), ("bpump", "Booster pump", "no."), ("sensor", "Sensor", "no."),
+                  ("controller", "Controller", "no."), ("bbox", "Booster pump box", "no."), ("hose", "Braided hose", "no."),
+                  ("nipple", "Brass nipple", "no."), ("logbook", "Log book", "no."), ("indicator", "Indicator paper", "pack"),
+                  ("crusher", "Food waste crusher", "no."), ("sop", "SOP colour print", "copy")]
+INST_KNOWN_INSTALLERS = ["Deepak Marimuthu", "Deepak Kumar T", "Gonesh", "Devendran", "Nor Bahadur"]
+TAG_PLANT, TAG_LOCATION, TAG_MATERIALS = "Plant", "Plant location", "Row 28"
+INST_PHOTO_TAGS = [TAG_PLANT, TAG_LOCATION] + [f"Row {n}" for _, n, _, _, _ in INST_CHECKS] + [f"Row {n}" for _, n, _, _ in INST_STICKERS] + [TAG_MATERIALS]
+INST_PHOTO_MAX = 2   # photos per row
+# Short plain names for each row, used in "still needed" lists (the report itself keeps the form's wording)
+INST_PLAIN = {"hardness": "water hardness", "chlorine": "chlorine in the water", "valve": "valve on the gas holder", "flexi": "hose from gas holder to balloon",
+              "pvc": "gas pipe to the burner", "burner": "burner in the kitchen", "booster": "booster pump, controller and sensor", "cowdung": "first cow dung",
+              "jacket": "water jacket", "crusher": "food waste crusher", "slurry": "slurry pump", "iot": "IoT device",
+              "chugg": "CHUGG logo sticker", "avris": "AVRIS logo sticker", "contact": "contact us sticker", "qr": "QR code sticker"}
+
+
+def inst_fields():
+    f = {"installers": [], "site_code": "", "plant_no": "", "unload_date": "",
+         "sop_ans": "", "sop_to": "", "sop_desig": "", "sop_copy": "",
+         "pending_pick": [], "pending_text": "", "followup_date": "",
+         "mat_pick": [], "mat_other": "", **{f"mat_{k}": "" for k, _, _ in INST_MATERIALS}}
+    for k, _, _, kind, _ in INST_CHECKS:
+        f.update({f"ic_{k}": "", f"ic_{k}_reason": "", f"ic_{k}_note": ""})
+    f.update(ic_hardness_val="", ic_chlorine_val="", ic_hardness_source="", ic_hardness_method="", ic_chlorine_method="",
+             ic_pvc_length="", ic_pvc_trap="", ic_cowdung_qty="", ic_iot_mail="", ic_iot_devid="")
+    for k, _, _, _ in INST_STICKERS:
+        f.update({f"st_{k}": "", f"st_{k}_spot": "", f"st_{k}_reason": "", f"st_{k}_note": ""})
+    f.update(st_contact_ok="", st_qr_ok="")
+    return f
+
+
+def inst_photos(r, tag):
+    return [i for i, p in enumerate(r.get("photos") or []) if p.get("tag") == tag]
+
+
+def inst_check_missing(r, k, n, kind):
+    """What is still needed on one checklist row (empty list when the row is complete)."""
+    out = []
+    has_photo = bool(inst_photos(r, f"Row {n}"))
+    if kind == "reading":
+        if not str(r.get(f"ic_{k}_val", "")).strip():
+            out.append("type the reading")
+        if not has_photo:
+            out.append("add a photo of the test result")
+        return out
+    a = r.get(f"ic_{k}", "")
+    if not a:
+        return ["answer the question"]
+    if a == "Yes":
+        if not has_photo:
+            out.append("add a photo")
+        if k == "iot" and not EMAIL_RE.match(str(r.get("ic_iot_mail", "")).strip()):
+            out.append("type the email ID for the IoT alerts")
+    elif not r.get(f"ic_{k}_reason"):
+        out.append("say why not")
+    return out
+
+
+def inst_sticker_missing(r, k, n):
+    a = r.get(f"st_{k}", "")
+    if not a:
+        return ["answer the question"]
+    out = []
+    if a == "Yes":
+        if not inst_photos(r, f"Row {n}"):
+            out.append("add a photo")
+        if not r.get(f"st_{k}_spot"):
+            out.append("say where it is stuck")
+        if k == "contact" and not r.get("st_contact_ok"):
+            out.append("say if the phone number can be read")
+        if k == "qr" and not r.get("st_qr_ok"):
+            out.append("say if the QR code opens the complaint page")
+    elif not r.get(f"st_{k}_reason"):
+        out.append("say why not")
+    return out
+
+
+def inst_handover_missing(r):
+    out = []
+    if not r.get("sop_ans"):
+        out.append((26, "Row 26 (how to run the plant): did you explain it?"))
+    elif r["sop_ans"] == "Yes" and not str(r.get("sop_to", "")).strip():
+        out.append((26, "Row 26 (how to run the plant): who did you explain it to?"))
+    if not r.get("followup"):
+        out.append((27, "Row 27 (next visit): is another visit needed?"))
+    elif r["followup"] == "Yes" and not r.get("pending_pick") and not str(r.get("pending_text", "")).strip():
+        out.append((27, "Row 27 (next visit): what work is still pending?"))
+    mats = r.get("mat_pick") or []
+    if not mats and not str(r.get("mat_other", "")).strip():
+        out.append((28, "Row 28 (handed over): what did you give the customer?"))
+    elif not inst_photos(r, TAG_MATERIALS):
+        out.append((28, "Row 28 (handed over): add a photo of the items"))
+    return out
+
+
+def inst_missing(r, need):
+    """Installation-only checks, added to missing() through its need()."""
+    need(r.get("installers"), "Who installed the plant", "basics")
+    need(str(r.get("plant_no", "")).strip(), "Plant number (on the nameplate)", "iplant")
+    need(r.get("plant_model"), "Which CHUGG size", "iplant")
+    need(str(r.get("unload_date", "")).strip(), "Date the plant arrived at site", "iplant")
+    need(str(r.get("install_date", "")).strip(), "Date it was installed", "iplant")
+    ud, idt = parse_date(r.get("unload_date")), parse_date(r.get("install_date"))
+    if ud and idt and idt < ud:
+        need(False, "The install date is before the date it arrived", "iplant")
+    need(inst_photos(r, TAG_PLANT), "Photo of the plant showing its number", "iplant")
+    need(inst_photos(r, TAG_LOCATION), "Photo of where the plant stands", "iplant")
+    for k, n, lab, kind, _ in INST_CHECKS:
+        x = inst_check_missing(r, k, n, kind)
+        if x:
+            need(False, f"Row {n} ({INST_PLAIN[k]}): {', '.join(x)}", "ichecklist")
+    for k, n, lab, _ in INST_STICKERS:
+        x = inst_sticker_missing(r, k, n)
+        if x:
+            need(False, f"Row {n} ({INST_PLAIN[k]}): {', '.join(x)}", "ichecklist")
+    for _, t in inst_handover_missing(r):
+        need(False, t, "ichecklist")
+
+
+def inst_short(lab):
+    return lab.split(" (")[0].split(". If")[0]
+
+
+def installers_line(r):
+    return ", ".join(r.get("installers") or []) or "—"
+
+
+def _inst_ans(a):
+    return a or "—"
+
+
+def _inst_pages(r, view):
+    """Row for row as the paper form AVRIS/INST/R01, with rows 22 to 25 for the four stickers, then photographs and signatures."""
+    no, cust = r["report_no"], r["customer"]
+    photos = r.get("photos") or []
+    order = []   # photo indexes in the order they print: by row
+    for tag in INST_PHOTO_TAGS:
+        order += inst_photos(r, tag)
+    order += [i for i in range(len(photos)) if i not in order]
+    num_of = {idx: k + 1 for k, idx in enumerate(order)}
+
+    def ref(tag):
+        ns = [num_of[i] for i in inst_photos(r, tag)]
+        return ("See Photo " if len(ns) == 1 else "See Photos ") + ", ".join(map(str, ns)) if ns else ""
+
+    def join(*bits):
+        return ". ".join(b for b in (str(x).strip() for x in bits) if b) or "—"
+
+    people = r["people"]
+    first = people[0] if people else {}
+    designated = []
+    for p in people:
+        bits = [p.get("name", "").strip(), p.get("designation", "").strip(), p.get("contact", "").strip()]
+        if bits[0]:
+            designated.append(f"{bits[0]}" + (f" ({bits[1]})" if bits[1] else "") + (f", {bits[2]}" if bits[2] else ""))
+    rows = [
+        ("row", 1, "Plant number", join(r.get("plant_no", ""), ref(TAG_PLANT))),
+        ("row", 2, "Plant description", dash(r.get("plant_model", ""))),
+        ("row", 3, "Plant unloaded at site on", _dt(r.get("unload_date"))),
+        ("row", 4, "Date of installation", _dt(r.get("install_date"))),
+        ("row", 5, "Customer name", dash(cust)),
+        ("row", 6, "Address", join(r["address"] + (f" ({r['site_code']})" if str(r.get("site_code", "")).strip() else ""), ref(TAG_LOCATION))),
+        ("row", 7, "Contact number at site", ", ".join(x for x in (first.get("name", "").strip(), first.get("contact", "").strip()) if x) or "—"),
+        ("row", 8, "Designated person (s) & title & number", "\n".join(designated) or "—"),
+        ("sec", "9.  Checklist of installation: answer, remarks and photo proof"),
+    ]
+    for k, n, lab, kind, _ in INST_CHECKS:
+        if kind == "reading":
+            val = str(r.get(f"ic_{k}_val", "")).strip()
+            src = r.get(f"ic_{k}_source", "")
+            meth = r.get(f"ic_{k}_method", "")
+            v = join(f"{val} ppm" if val else "", f"Source: {src}" if src else "", f"Tested with {meth.lower()}" if meth else "",
+                     r.get(f"ic_{k}_note", ""), ref(f"Row {n}"))
+        else:
+            a = r.get(f"ic_{k}", "")
+            extra = []
+            if a == "Yes":
+                if k == "pvc":
+                    if str(r.get("ic_pvc_length", "")).strip():
+                        extra.append(f"Length {r['ic_pvc_length']} m")
+                    if r.get("ic_pvc_trap"):
+                        extra.append(f"Water trap fitted: {r['ic_pvc_trap']}")
+                if k == "cowdung" and str(r.get("ic_cowdung_qty", "")).strip():
+                    extra.append(f"{r['ic_cowdung_qty']} kg charged")
+                if k == "iot":
+                    if str(r.get("ic_iot_mail", "")).strip():
+                        extra.append(f"Mail ID: {r['ic_iot_mail'].strip()}")
+                    if str(r.get("ic_iot_devid", "")).strip():
+                        extra.append(f"Device ID: {r['ic_iot_devid'].strip()}")
+            elif a:
+                extra.append(r.get(f"ic_{k}_reason", ""))
+            v = join(_inst_ans(a), *extra, r.get(f"ic_{k}_note", ""), ref(f"Row {n}"))
+        rows.append(("row", n, lab, v))
+    for k, n, lab, _ in INST_STICKERS:
+        a = r.get(f"st_{k}", "")
+        extra = []
+        if a == "Yes":
+            if r.get(f"st_{k}_spot"):
+                extra.append(f"On {r[f'st_{k}_spot'].lower()}")
+            ok = r.get(f"st_{k}_ok", "")
+            if k == "contact" and ok:
+                extra.append("Phone number and email readable" if ok == "Yes" else "Details NOT readable")
+            if k == "qr" and ok:
+                extra.append("QR scan opens the complaint page" if ok == "Yes" else "QR scan does NOT open the complaint page")
+        elif a:
+            extra.append(r.get(f"st_{k}_reason", ""))
+        rows.append(("row", n, lab, join(_inst_ans(a), *extra, r.get(f"st_{k}_note", ""), ref(f"Row {n}"))))
+    sop = r.get("sop_ans", "")
+    rows.append(("row", 26, "Initial SOP explained. If so, to whom?",
+                 join(sop or "—", (r.get("sop_to", "") + (f" ({r['sop_desig']})" if str(r.get("sop_desig", "")).strip() else "")) if sop == "Yes" else "",
+                      r.get("sop_copy", "") if sop == "Yes" else "")))
+    fu = r.get("followup", "")
+    if fu == "Yes":
+        when = fmt_date(r["followup_date"]) if str(r.get("followup_date", "")).strip() else (r.get("followup_when", "") or "date to be fixed")
+        fv = join("Yes", f"When: {when}", ", ".join(r.get("pending_pick") or []), r.get("pending_text", ""))
+    elif fu == "No":
+        fv = "No. All work completed, no pending work."
+    else:
+        fv = "—"
+    rows.append(("row", 27, "Whether follow up visit required, when? / Pending work to be done", fv))
+    items = []
+    for k, lab, unit in INST_MATERIALS:
+        if k in (r.get("mat_pick") or []):
+            q = str(r.get(f"mat_{k}", "")).strip()
+            items.append(f"{lab}" + (f" {q} {unit}" if q else ""))
+    if str(r.get("mat_other", "")).strip():
+        items.append(r["mat_other"].strip())
+    mats = "\n".join(f"{i + 1}. {t}" for i, t in enumerate(items))
+    rows.append(("row", 28, "Materials handed over to customer", join(mats, ref(TAG_MATERIALS)) if mats else "—"))
+    extra = [("sec", "Additional details"),
+             ("row", "", "Date of report", _dt(r.get("report_date"))),
+             ("row", "", "Prepared by (AVRIS)", dash(r["prepared_by"]))]
+    if view != "customer" and str(r.get("remarks", "")).strip():
+        extra.append(("row", "", "Remarks", r["remarks"].strip()))
+    head = [f"{INST_FORM_REF}     {FORM_REV}", f"S.No: {no}", f"Name: {installers_line(r)}     Date of Visit: {visit_dates(r)}"]
+    p1 = {"title": "Installation Report – CHUGG", "sub": head, "blocks": rows + extra}
+    items = []
+    for k, idx in enumerate(order):
+        ph = photos[idx]
+        tag = (ph.get("tag") or "").strip()
+        cap = (ph.get("caption") or "").strip() or inst_caption(tag)
+        items.append((f"Photo {k + 1}" + (f" ({tag})" if tag else "") + (f": {cap}" if cap else ""), ph.get("path", ""),
+                      ph.get("fit") if ph.get("fit") in PHOTO_FITS else "fill"))
+    p2 = {"title": None, "sub": [], "blocks": [("h", "Photo record"), ("photos", items), _inst_sign_block(r)]}
+    return [p1, p2]
+
+
+def inst_caption(tag):
+    if tag == TAG_PLANT:
+        return "Plant with its number"
+    if tag == TAG_LOCATION:
+        return "Where the plant stands"
+    if tag == TAG_MATERIALS:
+        return "Materials handed over to customer"
+    for _, n, lab, _, _ in INST_CHECKS:
+        if tag == f"Row {n}":
+            return inst_short(lab)
+    for _, n, lab, _ in INST_STICKERS:
+        if tag == f"Row {n}":
+            return lab
+    return ""
+
+
+def _inst_sign_block(r):
+    cust_extra = [x for x in (r.get("cust_designation", "").strip(),
+                              ("Date: " + fmt_date(r["report_date"])) if str(r.get("report_date", "")).strip() else "") if x]
+    return ("sign", [("INSTALLED BY (AVRIS)", r["prepared_by"].strip(), r["prepared_sig"], r.get("prepared_sig_img", ""), [installers_line(r)] if r.get("installers") else []),
+                     (cust_role(r).upper(), r.get("cust_name", "").strip(), r.get("cust_sig") or [], r.get("cust_sig_img", ""), cust_extra)])
+
+
 # ---------------------------------------------------------------- A4 layout (points, y from the top)
 PW, PH = 595, 842
 MX, CW = 46, 502                  # left margin, content width
@@ -1658,7 +1986,8 @@ def layout_report(r, view="team"):
                 for i, w in enumerate(COLS):
                     add(("rect", x, y, w, h, None, INK, 0.8))
                     x += w
-                add(("text", MX + COLS[0] / 2, y + 4.5, str(n), 10, True, INK, "c"))
+                if str(n):
+                    add(("text", MX + COLS[0] / 2, y + 4.5, str(n), 10, True, INK, "c"))
                 for i, t in enumerate(lw):
                     add(("text", MX + COLS[0] + 7, y + 4.5 + i * 12.5, t, 10, True, INK, "l"))
                 vx = MX + COLS[0] + COLS[1] + 7
@@ -2375,9 +2704,10 @@ def export_csv(r, path, view="team"):
         w.writerow(["", "Report type", rtype(r)])
         if is_post(r) and str(r.get("action_internal", "")).strip():   # AVRIS only: never printed in the report
             w.writerow(["", "Internal note on action (AVRIS only)", str(r["action_internal"]).strip().replace("\n", " | ")])
-        if not is_post(r):
+        if not is_post(r) and not is_inst(r):
             w.writerow(["", "Recommendation", " ".join(rec_paragraphs(r))])
         w.writerow(["", "Prepared by", r["prepared_by"]])
+        w.writerow(["", "Signed off by", cust_role(r)])
         w.writerow(["", "Approved by customer", r.get("cust_name", "")])
         w.writerow(["", "Customer designation", r.get("cust_designation", "")])
         w.writerow(["", "Customer mobile", r.get("cust_mobile", "")])

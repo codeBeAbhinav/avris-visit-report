@@ -26,10 +26,20 @@ CHOICE_FIELDS = {"op_days": core.OP_DAYS, "nonveg": core.NONVEG,
                  "waste_how_pick": core.WASTE_HOW_OPTS,
                  "staff_trained": core.YES_NO, "manual_handed": core.YES_NO, "safety_brief": core.YES_NO,
                  "meter_reset": ["Yes"], "gas_flame": core.GAS_FLAME,
-                 **{k: opts for k, _, opts, _ in core.CHECKS}}
+                 **{k: opts for k, _, opts, _ in core.CHECKS},
+                 # installation report
+                 "cust_role": core.CUST_ROLES, "sop_ans": core.YES_NO, "sop_copy": core.SOP_COPY, "ic_pvc_trap": core.YES_NO,
+                 "ic_hardness_source": core.INST_SOURCES, "ic_hardness_method": core.INST_METHODS, "ic_chlorine_method": core.INST_METHODS,
+                 **{f"ic_{k}": core.INST_ANSWERS for k, _, _, kind, _ in core.INST_CHECKS if kind != "reading"},
+                 **{f"ic_{k}_reason": core.INST_REASONS for k, _, _, kind, _ in core.INST_CHECKS if kind != "reading"},
+                 **{f"st_{k}": core.YES_NO for k, _, _, _ in core.INST_STICKERS},
+                 **{f"st_{k}_spot": core.STICKER_SPOTS for k, _, _, _ in core.INST_STICKERS},
+                 **{f"st_{k}_reason": core.STICKER_REASONS for k, _, _, _ in core.INST_STICKERS},
+                 "st_contact_ok": core.YES_NO, "st_qr_ok": core.YES_NO}
 MULTI_FIELDS = {"issues": core.ISSUES, "includes": core.INCLUDES, "peak_days": core.PEAK_DAYS,
                 "examples": list(core.EXAMPLES), "existing_pick": core.EXISTING_OPTS, "route_pick": core.ROUTE_OPTS,
-                "action_pick": core.ACTIONS}
+                "action_pick": core.ACTIONS, "pending_pick": core.INST_PENDING, "mat_pick": [k for k, _, _ in core.INST_MATERIALS]}
+NUM_FIELDS = {"ic_hardness_val", "ic_chlorine_val", "ic_pvc_length", "ic_cowdung_qty", *{f"mat_{k}" for k, _, _ in core.INST_MATERIALS}}
 SIG_KEYS, SIG_IMG_KEYS = ("prepared_sig", "cust_sig"), ("prepared_sig_img", "cust_sig_img")
 SIG_IMG_MAX = 700_000   # characters of the data: URL (about 500 KB of PNG)
 CLEAN_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
@@ -89,6 +99,21 @@ def clean_field(key, v):
         return [o for o in MULTI_FIELDS[key] if o in v]
     if key == "people":
         return clean_people(v)
+    if key == "installers":   # names of the AVRIS people who installed the plant
+        if not isinstance(v, list) or len(v) > 12 or not all(isinstance(x, str) for x in v):
+            raise BadInput("invalid value for installers")
+        out = []
+        for x in v:
+            x = core.cap_words(clean_str(x, 60).strip())
+            if x and x not in out:
+                out.append(x)
+        return out
+    if key in NUM_FIELDS:   # readings and quantities: digits and one decimal point
+        v = str(v or "").strip().replace(",", ".")
+        v = re.sub(r"[^\d.]", "", v)[:8]
+        if v.count(".") > 1:
+            raise BadInput("Type a number, for example 225 or 2.5.")
+        return v
     if key in ("plant_size", "plant_model"):   # one of the CHUGG sizes, steps of 75 up to 525
         v = clean_str(v, 20)
         if v and v not in core.PLANT_SIZES:
@@ -182,7 +207,27 @@ def _post_rows(rc):
             ["PREPARED BY", core.dash(rc["prepared_by"])], ["PHOTOS", str(len(rc["photos"]))]]
 
 
+def _inst_rows(rc):
+    rows_done = sum(1 for k, n, _, kind, _ in core.INST_CHECKS if not core.inst_check_missing(rc, k, n, kind))
+    stick = sum(1 for k, _, _, _ in core.INST_STICKERS if rc.get(f"st_{k}") == "Yes")
+    pend = [f"row {n}" for k, n, _, kind, _ in core.INST_CHECKS if kind != "reading" and rc.get(f"ic_{k}") in ("No", "Not in scope")]
+    return [["TYPE", core.INST], ["CUSTOMER", core.dash(rc["customer"])], ["REPORT NO.", core.dash(rc["report_no"])],
+            ["VISIT", core.visit_dates(rc)], ["REPORT DATE", core.fmt_date(rc["report_date"])],
+            ["INSTALLED BY", core.installers_line(rc)], ["PLANT", " / ".join(x for x in (rc.get("plant_model", ""), rc.get("plant_no", "")) if x) or "—"],
+            ["UNLOADED / INSTALLED", f"{core._dt(rc.get('unload_date'))} / {core._dt(rc.get('install_date'))}"],
+            ["ADDRESS", core.dash(rc["address"])],
+            ["WATER", f"Hardness {rc.get('ic_hardness_val') or '—'} ppm, chlorine {rc.get('ic_chlorine_val') or '—'} ppm"],
+            ["CHECKLIST", f"{rows_done} of {len(core.INST_CHECKS)} rows complete" + (f". Not done: {', '.join(pend)}" if pend else "")],
+            ["STICKERS", f"{stick} of 4 stuck"],
+            ["SOP EXPLAINED", core._note(rc.get("sop_ans", ""), rc.get("sop_to", "") if rc.get("sop_ans") == "Yes" else "")],
+            ["FOLLOW-UP", "No" if rc.get("followup") == "No" else ", ".join(["Yes"] + (rc.get("pending_pick") or [])) if rc.get("followup") else "—"],
+            ["APPROVED BY", ", ".join(x for x in (rc["cust_name"], rc["cust_designation"]) if x) or "—"],
+            ["PREPARED BY", core.dash(rc["prepared_by"])], ["PHOTOS", str(len(rc["photos"]))]]
+
+
 def summary_rows(rc):
+    if core.is_inst(rc):
+        return _inst_rows(rc)
     if core.is_post(rc):
         return _post_rows(rc)
     size = core.effective_size(rc)
@@ -198,6 +243,8 @@ def summary_rows(rc):
 
 
 def lead_rows(rc):
+    if core.is_inst(rc):
+        return _inst_rows(rc)
     if core.is_post(rc):
         return _post_rows(rc)
     size = core.effective_size(rc)
@@ -234,9 +281,14 @@ def meta():
         "followup": core.FOLLOWUP, "lead_status": core.LEAD_STATUS, "photo_tags": core.PHOTO_TAGS,
         "steps": core.steps_for({}), "steps_pre": core.steps_for({"report_type": core.PRE}),
         "steps_post": core.steps_for({"report_type": core.POST}), "report_types": core.REPORT_TYPES,
+        "steps_inst": core.steps_for({"report_type": core.INST}), "inst_sections": core.INST_SECTIONS,
+        "inst_checks": core.INST_CHECKS, "inst_stickers": core.INST_STICKERS, "inst_answers": core.INST_ANSWERS, "inst_reasons": core.INST_REASONS,
+        "inst_sources": core.INST_SOURCES, "inst_methods": core.INST_METHODS, "sticker_spots": core.STICKER_SPOTS, "sticker_reasons": core.STICKER_REASONS,
+        "sop_copy": core.SOP_COPY, "inst_pending": core.INST_PENDING, "inst_materials": core.INST_MATERIALS, "inst_installers": core.INST_KNOWN_INSTALLERS,
+        "inst_photo_tags": core.INST_PHOTO_TAGS, "inst_photo_max": core.INST_PHOTO_MAX, "inst_form": core.INST_FORM_REF,
         "designations": core.DESIGNATIONS, "existing_opts": core.EXISTING_OPTS, "waste_how_opts": core.WASTE_HOW_OPTS,
         "route_opts": core.ROUTE_OPTS, "when_opts": core.WHEN_OPTS, "install_locations": core.INSTALL_LOCATIONS,
-        "yes_no": core.YES_NO, "meal_times": core.MEAL_TIMES, "crm_email": core.CRM_EMAIL.lower(), "cc_email": core.CC_EMAIL, "avris_phone": core.AVRIS_PHONE, "size_step": core.SIZE_STEP, "size_max": core.SIZE_MAX, "visit_reasons": core.VISIT_REASONS, "gas_flame": core.GAS_FLAME, "gas_minutes": core.GAS_MINUTES,
+        "yes_no": core.YES_NO, "cust_roles": core.CUST_ROLES, "meal_times": core.MEAL_TIMES, "crm_email": core.CRM_EMAIL.lower(), "cc_email": core.CC_EMAIL, "avris_phone": core.AVRIS_PHONE, "size_step": core.SIZE_STEP, "size_max": core.SIZE_MAX, "visit_reasons": core.VISIT_REASONS, "gas_flame": core.GAS_FLAME, "gas_minutes": core.GAS_MINUTES,
         "checks": core.CHECKS, "actions": core.ACTIONS, "hour_tag": core.HOUR_TAG, "prefixes": core.PREFIXES,
         "waste_how_label": core.WASTE_HOW_LABEL, "step_req_msg": core.STEP_REQ_MSG,
         "rec_p1": core.REC_P1, "rec_p2": core.REC_P2, "org": core.ORG_NAME, "peak_days": core.PEAK_DAYS,
@@ -448,7 +500,7 @@ def _val(v, empty="Not recorded"):
 
 def email_subject(rc):
     cust = _val(rc["customer"], "Untitled site")
-    kind = "Post-installation report" if core.is_post(rc) else "Site visit report"
+    kind = "Installation report" if core.is_inst(rc) else "Post-installation report" if core.is_post(rc) else "Site visit report"
     return f"{kind} | {cust} | {rc['report_no']} | {core.fmt_date(rc.get('report_date') or rc['visit_date'])}"
 
 
@@ -470,7 +522,9 @@ def email_content(data_json, photos_json, extra_json):
             ("Recommended plant", core.effective_size(rc)), ("Space available", space),
             ("Distance to kitchen", f"{r['dist']} m" if r["dist"] else ""), ("Follow-up visit", follow),
             ("Prepared by", r["prepared_by"])]
-    if core.is_post(r):
+    if core.is_inst(r):
+        rows = [(k.title(), v) for k, v in _inst_rows(rc)]
+    elif core.is_post(r):
         since, avg = core.hour_calc(rc)
         faults = check_faults(rc)
         rows = [("Report no.", r["report_no"]), ("Type", core.POST), ("Customer", r["customer"]),
@@ -526,13 +580,15 @@ def email_content(data_json, photos_json, extra_json):
 def notice_text(rc, email=False):
     """What the customer approved, said plainly. Only a confirmation; if they did not approve, they call AVRIS."""
     name = str(rc.get("cust_name") or "").strip() or "Sir/Madam"
-    post = core.is_post(rc)
-    kind = "Post-installation visit report" if post else "Pre-installation site visit report"
+    post = core.is_post(rc) or core.is_inst(rc)
+    kind = ("CHUGG installation report" if core.is_inst(rc) else "Post-installation visit report") if post else "Pre-installation site visit report"
     lines = [f"Dear {name},", "",
              "This message confirms that you approved this AVRIS report:", "",
              f"Report: {kind}", f"Report no.: {rc['report_no']}", f"Site: {_val(rc['customer'], '-')}",
              f"Visit date: {core.visit_dates(rc) if post else core.fmt_date(rc['visit_date'])}",
              f"Report date: {core.fmt_date(rc.get('report_date') or rc['visit_date'])}"]
+    if core.is_inst(rc) and rc.get("plant_model"):
+        lines.append(f"Plant installed: {rc['plant_model']}" + (f", plant no. {rc['plant_no']}" if str(rc.get('plant_no', '')).strip() else ""))
     if not post:
         size = core.effective_size(rc)
         if size:
@@ -562,6 +618,6 @@ def notice_content(data_json, photos_json):
     esc = lambda s: (str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
     html = ('<div style="font-family:Arial,Helvetica,sans-serif;color:#111827;font-size:14px;line-height:1.5">'
             + "".join(f"<p>{esc(par).replace(chr(10), '<br>')}</p>" for par in text.split("\n\n")) + "</div>")
-    kind = "Post-installation visit report" if core.is_post(r) else "Site visit report"
+    kind = "Installation report" if core.is_inst(r) else "Post-installation visit report" if core.is_post(r) else "Site visit report"
     return json.dumps({"subject": f"{kind} {r['report_no']} approved | {_val(r['customer'], 'AVRIS')}", "text": text, "html": html,
                        "to": str(r["cust_email"]).strip().lower()})
